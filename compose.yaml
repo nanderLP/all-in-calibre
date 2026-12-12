@@ -1,0 +1,21 @@
+services:
+  app:
+    build: .
+    image: all-in-calibre
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      # The content server's URL; the part after # is the library id (its folder name, spaces as _).
+      CALIBRE_URL: ${CALIBRE_URL:-}
+      CALIBRE_USERNAME: ${CALIBRE_USERNAME:-}
+      CALIBRE_PASSWORD: ${CALIBRE_PASSWORD:-}
+      FETCH_METADATA: ${FETCH_METADATA:-true}
+    volumes:
+      - data:/data
+      # Calibre config: put plugins you install with calibre-customize here.
+      - config:/config
+
+volumes:
+  data:
+  config:

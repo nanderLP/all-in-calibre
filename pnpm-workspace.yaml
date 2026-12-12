@@ -1,0 +1,4 @@
+# epubjs pulls these in; their install scripts only print messages.
+allowBuilds:
+  core-js: false
+  es5-ext: false

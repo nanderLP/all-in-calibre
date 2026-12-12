@@ -1,0 +1,34 @@
+# A throwaway Calibre content server with a fresh library, for local runs and tests.
+services:
+  app:
+    environment:
+      CALIBRE_URL: http://calibre:8080/#library
+      CALIBRE_USERNAME: writer
+      CALIBRE_PASSWORD: writer
+    volumes:
+      - ./test:/app/test:ro
+    depends_on:
+      calibre:
+        condition: service_healthy
+
+  calibre:
+    build: .
+    image: all-in-calibre
+    command:
+      - sh
+      - -c
+      - |
+        mkdir -p /data/library && calibredb --library-path /data/library list >/dev/null
+        calibre-server --userdb /data/users.sqlite --manage-users -- add writer writer 2>/dev/null || true
+        exec calibre-server --port 8080 --enable-auth --userdb /data/users.sqlite /data/library
+    ports:
+      - "8080:8080"
+    volumes:
+      - calibre:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:8080').then(r => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))"]
+      interval: 3s
+      retries: 20
+
+volumes:
+  calibre:

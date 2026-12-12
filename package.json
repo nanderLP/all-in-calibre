@@ -1,0 +1,35 @@
+{
+  "name": "all-in-calibre",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "docker compose -f compose.yaml -f compose.dev.yaml up --build",
+    "dev:web": "vite",
+    "build": "vite build",
+    "start": "node src/server/main.ts",
+    "typecheck": "tsc -p . && tsc -p src/web",
+    "test": "docker compose -f compose.yaml -f compose.dev.yaml run --rm --build app node --test 'test/**/*.test.ts'"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "fast-xml-parser": "^5.12.1",
+    "fflate": "^0.8.4",
+    "hono": "^5.0.1"
+  },
+  "devDependencies": {
+    "@fontsource-variable/schibsted-grotesk": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "epubjs": "^0.3.93",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}
