@@ -46,17 +46,41 @@ export const api = {
   },
 };
 
-/** Live job list: the initial fetch, then every change the server streams. */
-export function subscribe(onJobs: (update: (jobs: Map<string, Job>) => Map<string, Job>) => void): () => void {
+/** The server says something at least every 25 seconds. */
+const SILENCE_MS = 40_000;
+const CONNECT_MS = 5000;
+
+/** Live job list: the initial fetch, then every change the server streams. Tells when the server is lost, and when it is back. */
+export function subscribe(
+  onJobs: (update: (jobs: Map<string, Job>) => Map<string, Job>) => void,
+  onConnection: (connected: boolean) => void,
+): () => void {
   let source: EventSource | undefined;
   let closed = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
+  const lost = () => {
+    source?.close();
+    clearTimeout(timer);
+    if (closed) return;
+    onConnection(false);
+    timer = setTimeout(connect, 2000);
+  };
+  const expect = (ms: number) => {
+    clearTimeout(timer);
+    timer = setTimeout(lost, ms);
+  };
   const connect = () => {
     source = new EventSource("/api/events");
+    expect(CONNECT_MS);
     source.onopen = () => {
-      void api.jobs().then((jobs) => onJobs(() => new Map(jobs.map((job) => [job.id, job]))));
+      expect(SILENCE_MS);
+      onConnection(true);
+      void api.jobs().then((jobs) => onJobs(() => new Map(jobs.map((job) => [job.id, job]))), () => {});
     };
+    source.addEventListener("ping", () => expect(SILENCE_MS));
     source.onmessage = (message) => {
+      expect(SILENCE_MS);
       const event = JSON.parse(message.data as string) as Job | { id: string; removed: true };
       onJobs((jobs) => {
         const next = new Map(jobs);
@@ -65,14 +89,12 @@ export function subscribe(onJobs: (update: (jobs: Map<string, Job>) => Map<strin
         return next;
       });
     };
-    source.onerror = () => {
-      source?.close();
-      if (!closed) setTimeout(connect, 2000);
-    };
+    source.onerror = lost;
   };
   connect();
   return () => {
     closed = true;
+    clearTimeout(timer);
     source?.close();
   };
 }

@@ -360,6 +360,21 @@ describe("refusals", () => {
     }
   });
 
+  test("the app can be installed, and every file it keeps exists", async () => {
+    const manifest = (await (await fetch(`${base}/manifest.webmanifest`)).json()) as { icons: { src: string }[] };
+    const worker = await fetch(`${base}/sw.js`);
+    assert.match(worker.headers.get("content-type") ?? "", /javascript/);
+    const kept: string[] = JSON.parse(/const FILES = (\[.*\]);/.exec(await worker.text())![1]!);
+    assert.ok(kept.some((file) => file.endsWith(".js")));
+    for (const file of [...kept, ...manifest.icons.map((icon) => icon.src)]) {
+      const response = await fetch(base + file);
+      await response.body?.cancel();
+      assert.equal(response.status, 200, file);
+      // A missing file is answered with the page itself.
+      if (file !== "/") assert.doesNotMatch(response.headers.get("content-type") ?? "", /text\/html/, file);
+    }
+  });
+
   test("a file that is not an ebook is refused at the door", async () => {
     const file = join(fixtures, "notes.exe");
     await writeFile(file, "MZ");

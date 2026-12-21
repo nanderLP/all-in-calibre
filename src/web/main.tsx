@@ -4,4 +4,7 @@ import "@fontsource/jetbrains-mono/400.css";
 import "./styles.css";
 import { App } from "./App.tsx";
 
+// Only there over HTTPS and on localhost.
+if (import.meta.env.PROD && "serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js").catch(console.error);
+
 createRoot(document.getElementById("root")!).render(<App />);

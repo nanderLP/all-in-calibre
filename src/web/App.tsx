@@ -35,7 +35,14 @@ export function App() {
   const { toasts, toast, dismiss } = useToasts();
   const input = useRef<HTMLInputElement>(null);
 
-  useEffect(() => subscribe((update) => setJobs((current) => update(current ?? new Map()))), []);
+  const [connected, setConnected] = useState(true);
+
+  useEffect(() => subscribe((update) => setJobs((current) => update(current ?? new Map())), setConnected), []);
+  const wasConnected = useRef(true);
+  useEffect(() => {
+    if (connected && !wasConnected.current) void Promise.all([reloadBooks(), reloadReading()]);
+    wasConnected.current = connected;
+  }, [connected, reloadBooks, reloadReading]);
   useEffect(() => {
     const onHash = () => setRoute(routeFromHash());
     addEventListener("hashchange", onHash);
@@ -156,6 +163,11 @@ export function App() {
             </nav>
           </div>
         </header>
+      )}
+      {!connected && view !== "read" && (
+        <p className="offline" role="status">
+          Your server can't be reached. {books.data ? "This is what it had last time." : "Trying again."}
+        </p>
       )}
       <main>{page}</main>
       <input
