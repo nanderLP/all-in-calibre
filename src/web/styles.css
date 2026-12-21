@@ -15,7 +15,7 @@
 
   --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px; --s-7: 48px; --s-8: 64px; --s-9: 96px;
   --r-sm: 8px; --r-md: 12px; --r-lg: 20px; --r-btn: 8px;
-  --nav: 72px;
+  --nav: calc(72px + env(safe-area-inset-top));
   --gut: 80px;
   --btn-h: 44px;
 
@@ -23,7 +23,7 @@
   --m-in: 150ms; --m-out: 120ms; --m-press: 90ms;
 }
 @media (max-width: 640px) {
-  :root { --nav: 60px; --gut: 20px; }
+  :root { --nav: calc(60px + env(safe-area-inset-top)); --gut: 20px; }
 }
 
 * { box-sizing: border-box; }
@@ -47,7 +47,7 @@ h2 { font-size: 24px; font-weight: 500; letter-spacing: -0.02em; line-height: 1.
 .wrap { width: 100%; max-width: calc(1280px + 2 * var(--gut)); margin: 0 auto; padding: 0 var(--gut); }
 
 /* Nav */
-.nav { position: sticky; top: 0; height: var(--nav); background: var(--bg); border-bottom: 1px solid var(--line); z-index: 10; }
+.nav { position: sticky; top: 0; height: var(--nav); padding-top: env(safe-area-inset-top); background: var(--bg); border-bottom: 1px solid var(--line); z-index: 10; }
 .nav__row { height: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: var(--s-4); }
 .wordmark { justify-self: start; display: inline-flex; align-items: center; gap: var(--s-3); color: var(--ink); text-decoration: none; font-size: 17px; font-weight: 500; letter-spacing: -0.02em; }
 .mark { width: 18px; height: 24px; border-radius: 3px; background: var(--ink); position: relative; flex: none; }
@@ -67,6 +67,8 @@ h2 { font-size: 24px; font-weight: 500; letter-spacing: -0.02em; line-height: 1.
   .tabs { justify-content: space-between; }
   .tab { height: 42px; padding: 0 14px; font-size: 17px; }
 }
+
+.offline { padding: var(--s-2) var(--gut); background: var(--surface); color: var(--muted); font-size: 15px; text-align: center; }
 
 /* Links and buttons */
 .link { padding: 0; border: 0; background: none; font: inherit; text-align: start; cursor: pointer; color: var(--action); text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 4px; transition: text-decoration-color var(--m-in) var(--ease); }
@@ -216,7 +218,7 @@ blockquote { margin-top: var(--s-3); padding-left: var(--s-4); border-left: 3px 
 blockquote footer, .quote__note { margin-top: var(--s-1); font-size: 14px; color: var(--muted); }
 .quote__note { color: var(--ink); }
 .tip { position: fixed; z-index: 40; translate: -50% calc(-100% - 8px); width: max-content; max-width: 300px; padding: 6px 10px; border-radius: 8px; background: var(--ink); color: var(--bg); font-size: 14px; line-height: 1.4; pointer-events: none; }
-.toasts { position: fixed; z-index: 20; right: var(--s-5); bottom: var(--s-5); display: grid; gap: var(--s-2); width: min(400px, calc(100vw - 40px)); }
+.toasts { position: fixed; z-index: 20; right: var(--s-5); bottom: calc(var(--s-5) + env(safe-area-inset-bottom)); display: grid; gap: var(--s-2); width: min(400px, calc(100vw - 40px)); }
 .toast { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); padding: var(--s-3) var(--s-4); border-radius: var(--r-md); background: var(--ink); color: var(--bg); font-size: 15px; overflow-wrap: anywhere; }
 .toast a { color: #a9c0ff; }
 .toast--bad { background: #fdecea; color: var(--danger); }
@@ -340,7 +342,7 @@ a.stretch:hover b { color: var(--action); }
 .key { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); padding: var(--s-3) 0; font-size: 14px; }
 
 /* Reader */
-.reader { height: 100dvh; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.reader { height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; }
 .reader__bar { display: grid; grid-template-columns: 96px minmax(0, 1fr) 96px; align-items: center; padding: var(--s-2) var(--s-3); }
 .reader__title { text-align: center; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reader__tools { display: flex; justify-content: end; }

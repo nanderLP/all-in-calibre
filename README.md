@@ -46,6 +46,16 @@ The app listens on port 3000 with no login of its own: keep it on your tailnet.
 
 Volumes: `/data` holds jobs and files waiting for review; `/config` is Calibre's config folder. Install Calibre plugins into it with `docker compose exec app calibre-customize -a <plugin.zip>`; file type plugins run on every drop.
 
+### Install it on a phone or computer
+
+Browsers only install the app fully over HTTPS. On the machine that runs it, Tailscale can provide that inside your tailnet (HTTPS certificates must be turned on for the tailnet):
+
+```sh
+tailscale serve --bg 3000
+```
+
+Open the `https://` address it prints, then choose "Install app", or on an iPhone Share and "Add to Home Screen". The installed app also opens when the server can't be reached, with the library as it was and the last ten books you opened in the reader (`docs/adr/0010`).
+
 ## API
 
 The web UI uses this API; so can scripts and phone shortcuts.
