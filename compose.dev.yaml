@@ -1,14 +1,19 @@
-# A throwaway Calibre content server with a fresh library, for local runs and tests.
+# A throwaway Calibre content server with a fresh library and a throwaway CrossPoint Sync, for local runs and tests.
 services:
   app:
     environment:
       CALIBRE_URL: http://calibre:8080/#library
       CALIBRE_USERNAME: writer
       CALIBRE_PASSWORD: writer
+      CROSSPOINT_URL: http://crosspoint:8080
+      CROSSPOINT_USERNAME: reader
+      CROSSPOINT_PASSWORD: reader
     volumes:
       - ./test:/app/test:ro
     depends_on:
       calibre:
+        condition: service_healthy
+      crosspoint:
         condition: service_healthy
 
   calibre:
@@ -30,5 +35,26 @@ services:
       interval: 3s
       retries: 20
 
+  crosspoint:
+    image: ghcr.io/crosspoint-reader/crosspoint-sync:main
+    environment:
+      LISTEN_ADDRESS: 0.0.0.0
+    volumes:
+      - crosspoint:/data
+    healthcheck:
+      # Also makes the account; the password is sent as its MD5 (here of "reader"). It's fine if it exists already.
+      test:
+        - CMD
+        - node
+        - -e
+        - |
+          fetch('http://localhost:8080/users/create', { method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ username: 'reader', password: '1de9b0a30075ae8c303eb420c103c320' }) })
+            .then(r => process.exit([201, 402, 429].includes(r.status) ? 0 : 1), () => process.exit(1))
+      start_period: 60s
+      start_interval: 2s
+      interval: 60s
+
 volumes:
   calibre:
+  crosspoint:

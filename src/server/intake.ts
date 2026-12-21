@@ -39,11 +39,12 @@ interface Deps {
   library: Library;
   dataDir: string;
   fetchMetadata: boolean;
+  normaliseEpubs: boolean;
 }
 
 const FINISHED = new Set(["done", "rejected", "skipped", "failed"]);
 
-export function createIntake({ jobs, library, dataDir, fetchMetadata }: Deps): Intake {
+export function createIntake({ jobs, library, dataDir, fetchMetadata, normaliseEpubs }: Deps): Intake {
   const jobDir = (id: string) => join(dataDir, "jobs", id);
   const paths = (id: string) => {
     const dir = jobDir(id);
@@ -133,6 +134,12 @@ export function createIntake({ jobs, library, dataDir, fetchMetadata }: Deps): I
       bookId = await library.addBook(original, metadata.opf, metadata.cover);
     }
     jobs.update(id, { bookId });
+
+    if (format === "EPUB" && !normaliseEpubs) {
+      jobs.update(id, { status: "done", step: null });
+      await rm(jobDir(id), { recursive: true, force: true });
+      return;
+    }
 
     step(id, "Building the candidate EPUB");
     if (inspection.kind === "comic") {

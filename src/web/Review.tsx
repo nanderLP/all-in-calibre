@@ -4,7 +4,7 @@ import { EpubPane, type EpubPaneHandle } from "./EpubPane.tsx";
 
 /** Side-by-side Review of one Candidate against its Original. */
 export function Review({ job, next }: { job: Job; next?: Job }) {
-  const afterVerdict = () => (location.hash = next ? `#/review/${next.id}` : "#/");
+  const afterVerdict = () => (location.hash = next ? `#/review/${next.id}` : "#/import");
   const [direction, setDirection] = useState<ReadingDirection>(job.direction ?? "ltr");
   const [busy, setBusy] = useState(false);
 
@@ -22,8 +22,8 @@ export function Review({ job, next }: { job: Job; next?: Job }) {
     <div className="review">
       <div className="wrap review__bar">
         <div className="review__title">
-          <a className="link" href="#/">
-            All books
+          <a className="link" href="#/import">
+            Back to import
           </a>
           <h1>{job.title ?? job.fileName}</h1>
           <p className="muted">{job.authors.join(", ")}</p>
@@ -170,7 +170,7 @@ function Pane({ label, format, children }: { label: string; format: string | nul
   );
 }
 
-function useArrowKeys(onKey: (key: "ArrowLeft" | "ArrowRight") => void) {
+export function useArrowKeys(onKey: (key: "ArrowLeft" | "ArrowRight") => void) {
   const handler = useRef(onKey);
   handler.current = onKey;
   useEffect(() => {

@@ -11,6 +11,11 @@ services:
       CALIBRE_USERNAME: ${CALIBRE_USERNAME:-}
       CALIBRE_PASSWORD: ${CALIBRE_PASSWORD:-}
       FETCH_METADATA: ${FETCH_METADATA:-true}
+      NORMALISE_EPUBS: ${NORMALISE_EPUBS:-false}
+      # Optional: the CrossPoint Sync server your e-reader syncs to, for the Reading view.
+      CROSSPOINT_URL: ${CROSSPOINT_URL:-}
+      CROSSPOINT_USERNAME: ${CROSSPOINT_USERNAME:-}
+      CROSSPOINT_PASSWORD: ${CROSSPOINT_PASSWORD:-}
     volumes:
       - data:/data
       # Calibre config: put plugins you install with calibre-customize here.

@@ -1,7 +1,9 @@
 import type { Job } from "../server/jobs.ts";
 import type { ReadingDirection } from "../server/comic.ts";
+import type { BookDetails, CatalogueBook } from "../server/catalogue.ts";
+import type { BookReading, Highlight, Reading, ReadingDay } from "../server/reading.ts";
 
-export type { Job, ReadingDirection };
+export type { BookDetails, BookReading, CatalogueBook, Highlight, Job, Reading, ReadingDay, ReadingDirection };
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
@@ -16,6 +18,10 @@ const post = <T>(path: string, body?: unknown) =>
   call<T>(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
 
 export const api = {
+  books: () => call<CatalogueBook[]>("/api/books"),
+  book: (id: number) => call<BookDetails>(`/api/books/${id}`),
+  /** Null when CrossPoint Sync isn't set up. */
+  reading: () => call<Reading | null>(`/api/reading?tz=${new Date().getTimezoneOffset()}`),
   jobs: () => call<Job[]>("/api/jobs"),
   drop(files: File[]) {
     const form = new FormData();
@@ -34,6 +40,8 @@ export const api = {
     original: (id: string) => `/api/jobs/${id}/original`,
     candidate: (id: string) => `/api/jobs/${id}/candidate`,
     cover: (id: string) => `/api/jobs/${id}/cover`,
+    bookCover: (id: number) => `/api/books/${id}/cover?size=small`,
+    bookFile: (id: number, format: string) => `/api/books/${id}/files/${format}`,
     page: (id: string, n: number) => `/api/jobs/${id}/pages/${n}`,
   },
 };
