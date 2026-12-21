@@ -353,6 +353,13 @@ describe("refusals", () => {
     assert.equal(job.bookId, null);
   });
 
+  test("the page around a book only runs the app's own scripts", async () => {
+    for (const path of ["/", "/index.html", "/any/other/page"]) {
+      const policy = (await fetch(base + path)).headers.get("content-security-policy") ?? "";
+      assert.match(policy, /(^|; )script-src 'self'(;|$)/, path);
+    }
+  });
+
   test("a file that is not an ebook is refused at the door", async () => {
     const file = join(fixtures, "notes.exe");
     await writeFile(file, "MZ");

@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { api, subscribe, type BookReading, type CatalogueBook, type Job, type Reading } from "./api.ts";
 import { Import, ACCEPT, isWorking } from "./Import.tsx";
 import { Library, NO_FILTERS, type Filters } from "./Library.tsx";
+import { readableFormat } from "./formats.ts";
 import { ReadingPage } from "./Reading.tsx";
 import { Close, count, Tooltip } from "./parts.tsx";
 const Review = lazy(() => import("./Review.tsx").then((module) => ({ default: module.Review })));
@@ -98,9 +99,11 @@ export function App() {
 
   let page;
   if (route.view === "read") {
-    page = (
+    const book = books.data?.find((book) => book.id === route.id);
+    const format = book ? readableFormat(book.formats) : books.data || books.error ? "EPUB" : undefined;
+    page = format && (
       <Suspense>
-        <Reader key={route.id} id={route.id} book={books.data?.find((book) => book.id === route.id)} reading={readings.get(route.id)} />
+        <Reader key={route.id} id={route.id} format={format} book={book} reading={readings.get(route.id)} />
       </Suspense>
     );
   } else if (reviewing?.status === "review") {

@@ -1,28 +1,11 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import ePub, { type Book, type Rendition } from "epubjs";
+import type { BookPaneHandle, BookPaneProps } from "./BookPane.tsx";
 
-export interface EpubPaneHandle {
-  next(): void;
-  prev(): void;
-  /** Jumps to a fraction (0 to 1) of the book. */
-  seek(fraction: number): void;
-}
-
-interface Props {
-  url: string;
+interface Props extends BookPaneProps {
   /** For fixed-layout books: show this page (1-based spine position). */
   page?: number;
   direction?: "ltr" | "rtl";
-  /** Where to open the book: a position `onProgress` gave earlier. */
-  start?: string;
-  /** Text size in percent of the book's own. */
-  textSize?: number;
-  /** Called on every page turn, once the length of the book is known. */
-  onProgress?: (fraction: number, position: string) => void;
-  /** Arrow keys and swipes inside the book, which the page around it can't see. */
-  onTurn?: (towards: "left" | "right") => void;
-  /** Tells which way the book's pages turn, once it is open. */
-  onDirection?: (direction: "ltr" | "rtl") => void;
 }
 
 const SWIPE_PX = 40;
@@ -35,7 +18,7 @@ const isFixedLayout = (book: Book) => book.packaging?.metadata.layout === "pre-p
 const spineLength = (book: Book) => (book.spine as unknown as { length: number }).length;
 
 /** Renders an EPUB the way a reader would, paginated. */
-export const EpubPane = forwardRef<EpubPaneHandle, Props>(function EpubPane({ url, page, direction, start, textSize, onProgress, onTurn, onDirection }, ref) {
+export const EpubPane = forwardRef<BookPaneHandle, Props>(function EpubPane({ url, page, direction, start, textSize, onProgress, onTurn, onDirection }, ref) {
   const host = useRef<HTMLDivElement>(null);
   const rendition = useRef<Rendition | null>(null);
   const book = useRef<Book | null>(null);

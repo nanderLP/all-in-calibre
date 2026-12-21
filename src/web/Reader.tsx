@@ -1,11 +1,14 @@
 import { useCallback, useRef, useState } from "react";
 import { api, type BookReading, type CatalogueBook } from "./api.ts";
 import { dayOf } from "./dates.ts";
-import { EpubPane, type EpubPaneHandle } from "./EpubPane.tsx";
+import type { ReadableFormat } from "./formats.ts";
+import { BookPane, type BookPaneHandle } from "./BookPane.tsx";
 import { Close, percent } from "./parts.tsx";
 import { useArrowKeys } from "./Review.tsx";
 
 interface Place {
+  /** A position only means something in the format it was made in. */
+  format: ReadableFormat;
   position: string;
   fraction: number;
   /** When, ISO 8601. */
@@ -24,11 +27,13 @@ function lastPlace(id: number): Place | null {
 }
 
 /**
- * Reads a Library Book's EPUB. The place is kept in this browser only: the e-reader's own place is offered,
+ * Reads a Library Book. The place is kept in this browser only: the e-reader's own place is offered,
  * never changed (docs/adr/0008).
  */
-export function Reader({ id, book, reading }: { id: number; book: CatalogueBook | undefined; reading: BookReading | undefined }) {
-  const pane = useRef<EpubPaneHandle>(null);
+export function Reader({ id, format: best, book, reading }: { id: number; format: ReadableFormat; book: CatalogueBook | undefined; reading: BookReading | undefined }) {
+  const pane = useRef<BookPaneHandle>(null);
+  // An EPUB that arrives while the book is open must not take its place mid-page.
+  const [format] = useState(best);
   const [place] = useState(() => lastPlace(id));
   const [fraction, setFraction] = useState<number | null>(null);
   const [answered, setAnswered] = useState(false);
@@ -37,12 +42,19 @@ export function Reader({ id, book, reading }: { id: number; book: CatalogueBook 
 
   const turn = (towards: "left" | "right") => ((towards === "right") === rightToLeft ? pane.current?.prev() : pane.current?.next());
   useArrowKeys((key) => turn(key === "ArrowLeft" ? "left" : "right"));
+  // A place kept in another format is found again by how far it was.
+  const elsewhereInBook = useRef(place && place.format !== format ? place.fraction : null);
   const onProgress = useCallback(
     (fraction: number, position: string) => {
+      if (elsewhereInBook.current !== null) {
+        const there = elsewhereInBook.current;
+        elsewhereInBook.current = null;
+        return pane.current?.seek(there);
+      }
       setFraction(fraction);
-      localStorage.setItem(placeKey(id), JSON.stringify({ position, fraction, at: new Date().toISOString() } satisfies Place));
+      localStorage.setItem(placeKey(id), JSON.stringify({ format, position, fraction, at: new Date().toISOString() } satisfies Place));
     },
-    [id],
+    [id, format],
   );
   const resize = (by: number) => {
     const next = Math.min(200, Math.max(70, textSize + by));
@@ -84,10 +96,11 @@ export function Reader({ id, book, reading }: { id: number; book: CatalogueBook 
         )}
       </p>
       <div className="reader__page">
-        <EpubPane
+        <BookPane
           ref={pane}
-          url={api.url.bookFile(id, "EPUB")}
-          start={place?.position}
+          format={format}
+          url={api.url.bookFile(id, format)}
+          start={place?.format === format ? place.position : undefined}
           textSize={textSize}
           onProgress={onProgress}
           onTurn={turn}

@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Loaded } from "./App.tsx";
+import { readableFormat } from "./formats.ts";
 import { api, type BookDetails, type BookReading, type CatalogueBook, type Job } from "./api.ts";
 import { dayOf, monthName, today } from "./dates.ts";
 import { ReadingSummary } from "./Reading.tsx";
@@ -270,7 +271,7 @@ function Details({ book, reading, job, onShowAll }: { book: CatalogueBook; readi
           )}
           <ReviewNote job={job} />
         </div>
-        {book.formats.includes("EPUB") && (
+        {readableFormat(book.formats) && (
           <a className="btn btn--primary" href={`#/read/${book.id}`}>
             {reading && !reading.finished ? "Continue reading" : "Read"}
           </a>

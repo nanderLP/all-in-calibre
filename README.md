@@ -3,7 +3,7 @@
 One page for your books: what you read on your e-reader, everything in your Calibre library, and a place to drop new files.
 
 - **Reading** is the start page. It shows the book you're in and your streak, a calendar with a timeline of each day beside it, and all your reading on one long axis that scrolls back in time. The data comes from [CrossPoint Sync](https://github.com/crosspoint-reader/crosspoint-sync); without it the app starts on the library.
-- **Library** shows every book with its cover, newest first or by title or author. Search, filter by series, tag, format or author, open a book for its details and downloads, or read its EPUB in the browser. The browser keeps its own place and offers to go to your e-reader's.
+- **Library** shows every book with its cover, newest first or by title or author. Search, filter by series, tag, format or author, open a book for its details and downloads, or read it in the browser (EPUB, AZW3 or MOBI). The browser keeps its own place and offers to go to your e-reader's.
 - **Import** lists what you dropped and what waits for review. You can drop files anywhere on these three pages.
 
 ## Import

@@ -22,6 +22,23 @@ const CONTENT_TYPES: Record<string, string> = {
   ".webp": "image/webp",
 };
 
+/**
+ * Keeps scripts inside books from running: the reader shows a book's pages in this app's origin (docs/adr/0009).
+ * Books bring their own styles, fonts and pictures, as blobs and data URLs; nothing is loaded from other servers.
+ */
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline' blob: data:",
+  "img-src 'self' blob: data:",
+  "font-src 'self' blob: data:",
+  "media-src 'self' blob: data:",
+  "connect-src 'self' blob: data:",
+  "frame-src 'self' blob:",
+  "object-src 'none'",
+  "form-action 'self'",
+].join("; ");
+
 interface Parts {
   intake: Intake;
   jobs: JobStore;
@@ -129,6 +146,10 @@ export function createApp({ intake, jobs, catalogue, reading, webDir }: Parts): 
 
   app.all("/api/*", (c) => c.json({ error: "No such endpoint." }, 404));
 
+  app.use("/*", async (c, next) => {
+    await next();
+    c.header("content-security-policy", CONTENT_SECURITY_POLICY);
+  });
   app.use("/*", serveStatic({ root: webDir }));
   app.get("*", serveStatic({ root: webDir, path: "index.html" }));
   return app;

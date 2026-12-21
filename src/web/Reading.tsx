@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "reac
 import type { Loaded } from "./App.tsx";
 import type { BookReading, CatalogueBook, Job, Reading, ReadingDay } from "./api.ts";
 import { addDays, addMonths, dayName, dayOf, daysBetween, formatDay, monthName, today, weekday, type Day } from "./dates.ts";
+import { readableFormat } from "./formats.ts";
 import { Bars, BookTitle, count, Cover, Meter, named, percent, Quote, ReviewNote, sum, type Named } from "./parts.tsx";
 import { useTint } from "./tint.ts";
 
@@ -49,7 +50,7 @@ export function ReadingPage({ reading: { data: reading, error }, books, jobOf, o
   return (
     <div className="wrap reading">
       {error && <p className="hint">{error} This is what was here before.</p>}
-      {current && <NowReading book={current} reading={reading} canRead={books.some((book) => book.id === current.bookId && book.formats.includes("EPUB"))} />}
+      {current && <NowReading book={current} reading={reading} canRead={books.some((book) => book.id === current.bookId && readableFormat(book.formats))} />}
       <Days reading={reading.books} books={books} jobOf={jobOf} />
     </div>
   );
