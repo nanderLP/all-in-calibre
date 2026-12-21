@@ -33,6 +33,8 @@ CALIBRE_USERNAME=all-in-calibre CALIBRE_PASSWORD=<password> \
 docker compose up -d --build
 ```
 
+The image gets the latest Calibre when it is built. Docker caches that, so to update Calibre rebuild with `docker compose build --pull --no-cache`.
+
 The app listens on port 3000 with no login of its own: keep it on your tailnet.
 
 | Variable | Default | |

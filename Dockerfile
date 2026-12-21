@@ -14,18 +14,19 @@ FROM base AS deps
 RUN pnpm install --frozen-lockfile --prod
 
 FROM node:24-trixie-slim
-ARG CALIBRE_VERSION=9.20.0
+# The official installer fetches the latest Calibre from calibre's own server and checks its signature (GitHub drops
+# the files of older releases). Docker caches this step: build with --no-cache to get a newer Calibre.
 # Calibre's bundled Qt needs these system libraries even headless; poppler and bsdtar handle PDFs and comic archives.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl xz-utils poppler-utils libarchive-tools \
+      ca-certificates curl python3 xz-utils poppler-utils libarchive-tools \
       libegl1 libopengl0 libglx0 libgbm1 libdrm2 libfontconfig1 libnss3 libasound2t64 libpulse0 \
       libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xkb1 libxkbcommon0 libxkbcommon-x11-0 \
       libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libxtst6 libxkbfile1 libxshmfence1 libice6 libsm6 \
       libwayland-cursor0 libwayland-egl1 \
- && arch=$(dpkg --print-architecture | sed 's/amd64/x86_64/') \
- && mkdir -p /opt/calibre \
- && curl -fsSL "https://github.com/kovidgoyal/calibre/releases/download/v${CALIBRE_VERSION}/calibre-${CALIBRE_VERSION}-${arch}.txz" | tar -xJ -C /opt/calibre \
- && apt-get purge -y curl xz-utils && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* \
+ && curl -fsSL https://download.calibre-ebook.com/linux-installer.sh -o /tmp/calibre-installer.sh \
+ && sh /tmp/calibre-installer.sh install_dir=/opt isolated=y \
+ && rm -rf /tmp/* \
+ && apt-get purge -y curl python3 xz-utils && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /data /config && chown node:node /data /config
 
 ENV PATH=/opt/calibre:$PATH \
