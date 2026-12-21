@@ -1,51 +1,282 @@
-import { lazy, Suspense, useEffect, useState } from "react";
-import { subscribe, type Job } from "./api.ts";
-import { Home } from "./Home.tsx";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, subscribe, type BookReading, type CatalogueBook, type Job, type Reading } from "./api.ts";
+import { Import, ACCEPT, isWorking } from "./Import.tsx";
+import { Library, NO_FILTERS, type Filters } from "./Library.tsx";
+import { readableFormat } from "./formats.ts";
+import { ReadingPage } from "./Reading.tsx";
+import { Close, count, Tooltip } from "./parts.tsx";
 const Review = lazy(() => import("./Review.tsx").then((module) => ({ default: module.Review })));
+const Reader = lazy(() => import("./Reader.tsx").then((module) => ({ default: module.Reader })));
 
-function reviewIdFromHash(): string | null {
-  return /^#\/review\/(.+)$/.exec(location.hash)?.[1] ?? null;
+/** Something fetched: undefined while loading; after a failure, `error` says why and `data` is what was there before. */
+export interface Loaded<T> {
+  data?: T;
+  error?: string;
+}
+
+const RETRY_MS = 5000;
+
+/** `#/` is the start page: Reading, or the Library as long as CrossPoint Sync isn't set up. */
+type Route = { view: "start" | "reading" | "library" | "import" } | { view: "book" | "read"; id: number } | { view: "review"; id: string };
+
+function routeFromHash(): Route {
+  const [view, id] = location.hash.replace(/^#\//, "").split("/");
+  if ((view === "book" || view === "read") && /^\d+$/.test(id ?? "")) return { view, id: Number(id) };
+  if (view === "review" && id) return { view, id };
+  return { view: view === "reading" || view === "library" || view === "import" ? view : "start" };
 }
 
 export function App() {
-  const [jobs, setJobs] = useState<Map<string, Job>>(new Map());
-  const [reviewId, setReviewId] = useState(reviewIdFromHash);
+  const [route, setRoute] = useState(routeFromHash);
+  const [jobs, setJobs] = useState<Map<string, Job>>();
+  const [books, reloadBooks] = useLoaded<CatalogueBook[]>(api.books);
+  const [reading, reloadReading] = useLoaded<Reading | null>(api.reading);
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const { toasts, toast, dismiss } = useToasts();
+  const input = useRef<HTMLInputElement>(null);
 
-  useEffect(() => subscribe(setJobs), []);
+  useEffect(() => subscribe((update) => setJobs((current) => update(current ?? new Map()))), []);
   useEffect(() => {
-    const onHash = () => setReviewId(reviewIdFromHash());
+    const onHash = () => setRoute(routeFromHash());
     addEventListener("hashchange", onHash);
     return () => removeEventListener("hashchange", onHash);
   }, []);
 
-  const all = [...jobs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const reviewing = reviewId ? jobs.get(reviewId) : undefined;
+  // A Job changes the Library when its book arrives and when its EPUB is added.
+  const libraryState = [...(jobs?.values() ?? [])].map((job) => `${job.id}:${job.bookId}:${job.status === "done"}`).sort().join();
+  const seen = useRef<string>(undefined);
+  useEffect(() => {
+    if (!jobs) return;
+    if (seen.current !== undefined && seen.current !== libraryState) void reloadBooks().then(reloadReading);
+    seen.current = libraryState;
+  }, [jobs, libraryState, reloadBooks, reloadReading]);
+  // The e-reader syncs while this page is in the background.
+  useEffect(() => {
+    const onShow = () => document.visibilityState === "visible" && void Promise.all([reloadBooks(), reloadReading()]);
+    document.addEventListener("visibilitychange", onShow);
+    return () => document.removeEventListener("visibilitychange", onShow);
+  }, [reloadBooks, reloadReading]);
+
+  const all = useMemo(() => [...(jobs?.values() ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [jobs]);
   const awaiting = all.filter((job) => job.status === "review");
+
+  const before = useRef<Map<string, Job>>(undefined);
+  useEffect(() => {
+    if (jobs && before.current) {
+      for (const job of jobs.values()) {
+        const was = before.current.get(job.id)?.status;
+        if (!was || was === job.status) continue;
+        const name = job.title ?? job.fileName;
+        if (job.status === "review") toast({ text: `${name} is ready for review`, link: ["Compare", `#/review/${job.id}`] });
+        if (job.status === "done") toast({ text: `${name} is in the library`, link: ["Open", `#/book/${job.bookId}`] });
+        if (job.status === "skipped") toast({ text: `${name} was already in the library`, link: ["Open", `#/book/${job.bookId}`] });
+        if (job.status === "failed") toast({ text: `${name} failed: ${job.error}`, bad: true });
+      }
+    }
+    before.current = jobs;
+  }, [jobs, toast]);
+
+  const send = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return;
+      // The Import view shows them arrive.
+      if (!location.hash.startsWith("#/import")) toast({ text: files.length === 1 ? `Importing ${files[0]!.name}` : `Importing ${files.length} files`, link: ["Show", "#/import"] });
+      const { rejected } = await api.drop(files);
+      for (const { fileName, error } of rejected) toast({ text: `${fileName}: ${error}`, bad: true });
+    },
+    [toast],
+  );
+  const choose = () => input.current?.click();
+
+  const readings = useMemo(() => new Map(reading.data?.books.flatMap((book) => (book.bookId === null ? [] : [[book.bookId, book]])) ?? []) as Map<number, BookReading>, [reading.data]);
+  const jobOf = useMemo(() => new Map([...all].reverse().flatMap((job) => (job.bookId !== null && (job.status === "review" || job.status === "approving") ? [[job.bookId, job]] : []))) as Map<number, Job>, [all]);
+
+  const view = route.view === "start" ? (reading.data === null ? "library" : "reading") : route.view;
+  const tab = { reading: "reading", library: "library", book: "library", read: "library", import: "import", review: "import" }[view];
+  useScroll(view);
+  const reviewing = route.view === "review" ? jobs?.get(route.id) : undefined;
+  const over = useDropAnywhere(view !== "read" && reviewing?.status !== "review", send);
+
+  let page;
+  if (route.view === "read") {
+    const book = books.data?.find((book) => book.id === route.id);
+    const format = book ? readableFormat(book.formats) : books.data || books.error ? "EPUB" : undefined;
+    page = format && (
+      <Suspense>
+        <Reader key={route.id} id={route.id} format={format} book={book} reading={readings.get(route.id)} />
+      </Suspense>
+    );
+  } else if (reviewing?.status === "review") {
+    page = (
+      <Suspense>
+        <Review key={reviewing.id} job={reviewing} next={awaiting.find((job) => job.id !== reviewing.id)} />
+      </Suspense>
+    );
+  } else if (view === "import" || view === "review") {
+    page = <Import jobs={all} onChoose={choose} />;
+  } else if (view === "reading") {
+    page = <ReadingPage reading={reading} books={books.data ?? []} jobOf={jobOf} onRetry={reloadReading} />;
+  } else {
+    page = (
+      <Library
+        books={books}
+        readings={readings}
+        readingError={reading.error}
+        jobOf={jobOf}
+        arriving={all.filter((job) => isWorking(job) && job.bookId === null)}
+        openId={route.view === "book" ? route.id : null}
+        filters={filters}
+        onFilters={setFilters}
+        onChoose={choose}
+        onRetry={reloadBooks}
+      />
+    );
+  }
 
   return (
     <>
-      <header className="nav">
-        <div className="wrap nav__row">
-          <a className="wordmark" href="#/">
-            <span className="mark" aria-hidden="true" />
-            all-in-calibre
-          </a>
-          {awaiting.length > 0 && !reviewing && (
-            <a className="link" href={`#/review/${awaiting[awaiting.length - 1]!.id}`}>
-              {awaiting.length} to review
+      {view !== "read" && (
+        <header className="nav">
+          <div className="wrap nav__row">
+            <a className="wordmark" href="#/" aria-label="all-in-calibre, start page">
+              <span className="mark" aria-hidden="true" />
+              <span className="wordmark__name">all-in-calibre</span>
             </a>
-          )}
+            <nav className="tabs" aria-label="Main">
+              {(["reading", "library", "import"] as const).map((name) => (
+                <a key={name} className="tab" href={`#/${name}`} aria-current={tab === name ? "page" : undefined}>
+                  {{ reading: "Reading", library: "Library", import: "Import" }[name]}
+                  {name === "import" && awaiting.length > 0 && (
+                    <span className="badge" aria-label={`${awaiting.length} waiting for review`}>
+                      {awaiting.length}
+                    </span>
+                  )}
+                </a>
+              ))}
+            </nav>
+          </div>
+        </header>
+      )}
+      <main>{page}</main>
+      <input
+        ref={input}
+        type="file"
+        multiple
+        accept={ACCEPT}
+        hidden
+        onChange={(event) => {
+          void send([...(event.target.files ?? [])]);
+          event.target.value = "";
+        }}
+      />
+      {over && (
+        <div className="drop-over">
+          <p>Drop to import</p>
         </div>
-      </header>
-      <main id="top">
-        {reviewing?.status === "review" ? (
-          <Suspense>
-            <Review job={reviewing} next={awaiting.find((job) => job.id !== reviewing.id)} />
-          </Suspense>
-        ) : (
-          <Home jobs={all} />
-        )}
-      </main>
+      )}
+      <div className="toasts" role="status">
+        {toasts.map((item) => (
+          <div key={item.key} className={`toast ${item.bad ? "toast--bad" : ""}`}>
+            <span>{item.text}</span>
+            {item.link && <a href={item.link[1]}>{item.link[0]}</a>}
+            {item.bad && <Close label="Dismiss" onClick={() => dismiss(item.key)} />}
+          </div>
+        ))}
+      </div>
+      <Tooltip />
+      <p className="sr-only" role="status">{awaiting.length > 0 && `${count(awaiting.length, "book")} waiting for review`}</p>
     </>
   );
+}
+
+/** Loads once, again on demand, and every few seconds as long as it fails. */
+function useLoaded<T>(load: () => Promise<T>): [Loaded<T>, () => Promise<void>] {
+  const [state, setState] = useState<Loaded<T>>({});
+  const reload = useCallback(
+    () => load().then((data) => setState({ data }), (error: Error) => setState(({ data }) => ({ data, error: error.message }))),
+    [load],
+  );
+  useEffect(() => void reload(), [reload]);
+  useEffect(() => {
+    if (!state.error) return;
+    const timer = setTimeout(() => void reload(), RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [state, reload]);
+  return [state, reload];
+}
+
+interface Toast {
+  key: number;
+  text: string;
+  link?: [label: string, href: string];
+  /** Stays until dismissed. */
+  bad?: boolean;
+}
+
+function useToasts() {
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const next = useRef(0);
+  const dismiss = useCallback((key: number) => setToasts((current) => current.filter((item) => item.key !== key)), []);
+  const toast = useCallback(
+    (item: Omit<Toast, "key">) => {
+      const key = next.current++;
+      setToasts((current) => [...current.slice(-3), { ...item, key }]);
+      if (!item.bad) setTimeout(() => dismiss(key), 6000);
+    },
+    [dismiss],
+  );
+  return { toasts, toast, dismiss };
+}
+
+/** Reading, Library and Import take Drops anywhere in the window. Returns whether files are being held over it. */
+function useDropAnywhere(accepting: boolean, send: (files: File[]) => Promise<void>): boolean {
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    let depth = 0;
+    const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
+    const enter = (event: DragEvent) => {
+      if (!accepting || !hasFiles(event)) return;
+      depth++;
+      setOver(true);
+    };
+    const leave = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setOver(false);
+    };
+    // Also where Drops aren't taken: the browser would leave the app and open the file.
+    const hold = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      if (!accepting) event.dataTransfer!.dropEffect = "none";
+    };
+    const drop = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      depth = 0;
+      setOver(false);
+      if (accepting) void send([...(event.dataTransfer?.files ?? [])]);
+    };
+    addEventListener("dragenter", enter);
+    addEventListener("dragleave", leave);
+    addEventListener("dragover", hold);
+    addEventListener("drop", drop);
+    return () => {
+      removeEventListener("dragenter", enter);
+      removeEventListener("dragleave", leave);
+      removeEventListener("dragover", hold);
+      removeEventListener("drop", drop);
+    };
+  }, [accepting, send]);
+  return over;
+}
+
+/** Views start at the top, but the Library keeps its place while a book opens and closes in it, and an open book scrolls to itself. */
+function useScroll(view: string): void {
+  const place = view === "book" ? "library" : view;
+  const last = useRef(place);
+  useEffect(() => {
+    if (last.current !== place && view !== "book") scrollTo(0, 0);
+    last.current = place;
+  }, [place, view]);
 }

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Job, type ReadingDirection } from "./api.ts";
-import { EpubPane, type EpubPaneHandle } from "./EpubPane.tsx";
+import { BookPane, type BookPaneHandle } from "./BookPane.tsx";
+import { EpubPane } from "./EpubPane.tsx";
+import { readableFormat } from "./formats.ts";
 
 /** Side-by-side Review of one Candidate against its Original. */
 export function Review({ job, next }: { job: Job; next?: Job }) {
-  const afterVerdict = () => (location.hash = next ? `#/review/${next.id}` : "#/");
+  const afterVerdict = () => (location.hash = next ? `#/review/${next.id}` : "#/import");
   const [direction, setDirection] = useState<ReadingDirection>(job.direction ?? "ltr");
   const [busy, setBusy] = useState(false);
 
@@ -22,8 +24,8 @@ export function Review({ job, next }: { job: Job; next?: Job }) {
     <div className="review">
       <div className="wrap review__bar">
         <div className="review__title">
-          <a className="link" href="#/">
-            All books
+          <a className="link" href="#/import">
+            Back to import
           </a>
           <h1>{job.title ?? job.fileName}</h1>
           <p className="muted">{job.authors.join(", ")}</p>
@@ -91,8 +93,9 @@ function ComicComparison({ job, direction }: { job: Job; direction: ReadingDirec
 }
 
 function TextComparison({ job }: { job: Job }) {
-  const original = useRef<EpubPaneHandle>(null);
-  const candidate = useRef<EpubPaneHandle>(null);
+  const original = useRef<BookPaneHandle>(null);
+  const candidate = useRef<BookPaneHandle>(null);
+  const readable = readableFormat([job.format]);
   const [fraction, setFraction] = useState(0);
 
   useArrowKeys((key) => {
@@ -110,15 +113,15 @@ function TextComparison({ job }: { job: Job }) {
     <>
       <div className="wrap panes">
         <Pane label="Original" format={job.format}>
-          {job.format === "EPUB" ? (
-            <EpubPane ref={original} url={api.url.original(job.id)} />
+          {readable ? (
+            <BookPane ref={original} format={readable} url={api.url.original(job.id)} />
           ) : job.format === "PDF" ? (
             <iframe className="pdf" src={api.url.original(job.id)} title="Original PDF" />
           ) : (
             <div className="unviewable">
               <img src={api.url.cover(job.id)} alt="" onError={(event) => (event.currentTarget.hidden = true)} />
               <p>
-                Browsers cannot show {job.format} files. Page through the candidate on the right and check the text,
+                {job.format} files cannot be shown here. Page through the candidate on the right and check the text,
                 pictures and chapters read as they should.
               </p>
               <a className="link" href={api.url.original(job.id)} download={job.fileName}>
@@ -170,7 +173,7 @@ function Pane({ label, format, children }: { label: string; format: string | nul
   );
 }
 
-function useArrowKeys(onKey: (key: "ArrowLeft" | "ArrowRight") => void) {
+export function useArrowKeys(onKey: (key: "ArrowLeft" | "ArrowRight") => void) {
   const handler = useRef(onKey);
   handler.current = onKey;
   useEffect(() => {

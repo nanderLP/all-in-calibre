@@ -1,6 +1,6 @@
 # all-in-calibre
 
-Takes ebook files dropped in by the reader and turns each into a clean, readable EPUB in their Calibre library, with the reader approving every conversion.
+The reader's page for their books: what they read, the Calibre library they own, and the way new ebook files get into it as clean, readable EPUBs.
 
 ## Intake
 
@@ -67,3 +67,20 @@ The verdict that adds the Candidate as the EPUB of the Library Book.
 
 **Reject**:
 The verdict that discards the Candidate and leaves the Library Book with only its Original.
+
+## Reading
+
+**Reading Progress**:
+How far into a book the e-reader is, as a share of the whole.
+_Avoid_: position (that is an exact spot in a file), percentage
+
+**Reading Day**:
+A calendar day, where the reader is, on which the e-reader synced a book. It has the pages read that day.
+_Avoid_: session, activity
+
+**Highlight**:
+A passage the reader marked on the e-reader, with an optional note.
+_Avoid_: clipping, annotation, quote
+
+**Streak**:
+Reading Days in a row, up to today or yesterday.
