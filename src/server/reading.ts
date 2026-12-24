@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import type { Catalogue, CatalogueBook } from "./catalogue.ts";
-import type { Config } from "./config.ts";
 import { ContentServerError } from "./contentServer.ts";
 import { sameWork } from "./library.ts";
+import type { CrossPointAccount } from "./readers.ts";
 
 /** CrossPoint Sync could not be reached, refused the login or gave an answer the app cannot use. */
 export class CrossPointError extends Error {}
+export class CrossPointLoginError extends CrossPointError {}
 
 /** A Reading Day of one book. `from` and `to` are the furthest position before and after, 0 to 1. */
 export interface ReadingDay {
@@ -81,11 +82,13 @@ interface Clipping {
 
 const TIMEOUT_MS = 15_000;
 
-export function crossPointReading({ url, username, password }: NonNullable<Config["crosspoint"]>, catalogue: Catalogue): ReadReading {
+type Get = <T>(path: string, query?: Record<string, string>) => Promise<T>;
+
+function crossPoint(url: string, { username, password }: CrossPointAccount): Get {
   const prefix = `${url.replace(/\/+$/, "")}/api/v1`;
   const headers = { "x-auth-user": username, "x-auth-key": createHash("md5").update(password).digest("hex") };
 
-  async function get<T>(path: string, query: Record<string, string> = {}): Promise<T> {
+  return async <T>(path: string, query: Record<string, string> = {}): Promise<T> => {
     let response: Response;
     try {
       response = await fetch(`${prefix}${path}?${new URLSearchParams(query)}`, { headers, redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) });
@@ -93,12 +96,21 @@ export function crossPointReading({ url, username, password }: NonNullable<Confi
       console.error(`CrossPoint Sync: ${error instanceof Error ? (error.cause ?? error) : error}`);
       throw new CrossPointError("CrossPoint Sync can't be reached.");
     }
-    if (response.status === 401) throw new CrossPointError("CrossPoint Sync refused the login. Check CROSSPOINT_USERNAME and CROSSPOINT_PASSWORD.");
+    if (response.status === 401) throw new CrossPointLoginError("CrossPoint Sync refused the login. Enter it again under Account.");
     if (!response.ok) throw new CrossPointError(`CrossPoint Sync answered with status ${response.status}.`);
     return (await response.json().catch(() => {
       throw new CrossPointError("CrossPoint Sync gave an answer that could not be read.");
     })) as T;
-  }
+  };
+}
+
+/** Throws a CrossPointLoginError when the server doesn't take the login. */
+export async function checkCrossPoint(url: string, account: CrossPointAccount): Promise<void> {
+  await crossPoint(url, account)("/progress", { limit: "1" });
+}
+
+export function crossPointReading(url: string, account: CrossPointAccount, catalogue: Catalogue): ReadReading {
+  const get = crossPoint(url, account);
 
   async function progress(): Promise<ProgressItem[]> {
     const items: ProgressItem[] = [];

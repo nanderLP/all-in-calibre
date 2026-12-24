@@ -128,7 +128,8 @@ const nameOf = (job: Job) => job.title ?? job.fileName;
 
 function outcome(job: Job): string {
   if (job.status === "skipped") return "Already in your library";
-  return `${job.status === "rejected" ? "EPUB rejected" : "Added"} ${when(job.updatedAt)}`;
+  const added = `${job.status === "rejected" ? "EPUB rejected" : "Added"} ${when(job.updatedAt)}`;
+  return job.status === "done" && job.error ? `${added}, locked by DRM` : added;
 }
 
 /** "at 14:05", "yesterday" or "on 9 Dec". */

@@ -1,6 +1,7 @@
 """Bits of Calibre that have no CLI. Run with: calibre-debug -e calibre_helper.py <command> ..."""
 
 import json
+import os
 import re
 import sys
 import zipfile
@@ -8,7 +9,7 @@ from xml.etree import ElementTree
 
 from calibre.customize.ui import run_plugins_on_import
 from calibre.ebooks.metadata import authors_to_string
-from calibre.ebooks.metadata.meta import get_metadata
+from calibre.ebooks.metadata.meta import get_metadata, metadata_from_filename
 from calibre.ebooks.metadata.opf2 import OPF, metadata_to_opf
 
 UNKNOWN = {"unknown", ""}
@@ -19,10 +20,17 @@ def plugins(path):
     print(json.dumps({"path": run_plugins_on_import(path) or path}))
 
 
-def read(path, fmt, out_opf, out_cover):
+def read(path, fmt, out_opf, out_cover, locked_tag=None):
     """Writes the file's own metadata as OPF (and its cover, if it has one); prints its identity."""
-    with open(path, "rb") as f:
-        mi = get_metadata(f, fmt)
+    try:
+        with open(path, "rb") as f:
+            mi = get_metadata(f, fmt)
+    except Exception:
+        if not locked_tag:
+            raise
+        mi = metadata_from_filename(os.path.basename(path))  # The lock can cover the metadata too.
+    if locked_tag:
+        mi.tags = sorted(set(mi.tags or []) | {locked_tag})
     if fmt == "cbz":
         apply_comic_info(mi, path)
     has_cover = bool(mi.cover_data and mi.cover_data[1])

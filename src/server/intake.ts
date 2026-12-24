@@ -8,7 +8,7 @@ import { applyImportPlugins, convertToEpub, readMetadata, stampMetadata, type Me
 import { buildComicEpub, extractPages, guessDirection, packCbz, pageImages, type ReadingDirection } from "./comic.ts";
 import { formatOf, inspect } from "./inspect.ts";
 import type { Job, JobStore } from "./jobs.ts";
-import type { Library } from "./library.ts";
+import type { Library, LibraryBook } from "./library.ts";
 
 export class IntakeError extends Error {
   readonly status: 400 | 404 | 409 | 415;
@@ -92,9 +92,6 @@ export function createIntake({ jobs, library, dataDir, fetchMetadata, normaliseE
     step(id, "Inspecting");
     let format = formatOf(original)!;
     const inspection = await inspect(original, format);
-    if (inspection.locked) {
-      throw new Error("Locked by DRM, and no installed Calibre plugin could unlock it.");
-    }
 
     let declaredDirection: ReadingDirection | undefined;
     if (inspection.kind === "comic") {
@@ -112,13 +109,16 @@ export function createIntake({ jobs, library, dataDir, fetchMetadata, normaliseE
     jobs.update(id, { format, kind: inspection.kind });
 
     step(id, fetchMetadata ? "Looking up metadata" : "Reading metadata");
-    const metadata = await readMetadata(original, format, work, fetchMetadata);
+    const metadata = await readMetadata(original, format, work, fetchMetadata, inspection.locked);
     await writeFile(join(work, "metadata.json"), JSON.stringify(metadata));
     const { title, authors, isbn } = metadata.identity;
     jobs.update(id, { title, authors });
 
     step(id, "Checking the library");
-    const match = await library.findMatch({ title, authors, isbn: isbn ?? undefined });
+    const found = await library.findMatch({ title, authors, isbn: isbn ?? undefined });
+    if (inspection.locked) return keepLocked(id, original, format, metadata, found);
+    // A file that can be read doesn't go into a Locked Book: the two would be mixed up.
+    const match = found?.locked ? null : found;
     if (match?.formats.includes("EPUB")) {
       jobs.update(id, { status: "skipped", step: null, bookId: match.id, error: "Already in the library as EPUB." });
       await rm(jobDir(id), { recursive: true, force: true });
@@ -153,6 +153,19 @@ export function createIntake({ jobs, library, dataDir, fetchMetadata, normaliseE
       await convertToEpub(original, candidate, metadata);
     }
     jobs.update(id, { status: "review", step: null });
+  }
+
+  /** Nothing can be made from a Locked Book, so its Original is all there is. */
+  async function keepLocked(id: string, original: string, format: string, metadata: Metadata, match: LibraryBook | null): Promise<void> {
+    if (match && (!match.locked || match.formats.includes(format))) {
+      jobs.update(id, { status: "skipped", step: null, bookId: match.id, error: "Already in the library." });
+    } else {
+      step(id, "Adding the original to the library");
+      if (match) await library.addFormat(match.id, original);
+      const bookId = match?.id ?? (await library.addBook(original, metadata.opf, metadata.cover));
+      jobs.update(id, { status: "done", step: null, bookId, error: "Locked by DRM: kept as it is." });
+    }
+    await rm(jobDir(id), { recursive: true, force: true });
   }
 
   async function buildComic(id: string, metadata: Metadata, direction: ReadingDirection): Promise<void> {

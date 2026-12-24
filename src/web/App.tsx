@@ -1,10 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, subscribe, type BookReading, type CatalogueBook, type Job, type Reading } from "./api.ts";
+import { Account } from "./Account.tsx";
+import { api, subscribe, type BookReading, type CatalogueBook, type Job, type Me, type ReaderProgress, type Reading } from "./api.ts";
 import { Import, ACCEPT, isWorking } from "./Import.tsx";
 import { Library, NO_FILTERS, type Filters } from "./Library.tsx";
-import { readableFormat } from "./formats.ts";
+import { readableIn } from "./formats.ts";
 import { ReadingPage } from "./Reading.tsx";
 import { Close, count, Tooltip } from "./parts.tsx";
+import { Together } from "./Together.tsx";
+
 const Review = lazy(() => import("./Review.tsx").then((module) => ({ default: module.Review })));
 const Reader = lazy(() => import("./Reader.tsx").then((module) => ({ default: module.Reader })));
 
@@ -16,21 +19,23 @@ export interface Loaded<T> {
 
 const RETRY_MS = 5000;
 
-/** `#/` is the start page: Reading, or the Library as long as CrossPoint Sync isn't set up. */
-type Route = { view: "start" | "reading" | "library" | "import" } | { view: "book" | "read"; id: number } | { view: "review"; id: string };
+/** `#/` is the start page: Reading, or the Library as long as no e-reader is connected. */
+const PAGES = ["reading", "together", "library", "import", "account"] as const;
+type Route = { view: "start" | (typeof PAGES)[number] } | { view: "book" | "read"; id: number } | { view: "review"; id: string };
 
 function routeFromHash(): Route {
   const [view, id] = location.hash.replace(/^#\//, "").split("/");
   if ((view === "book" || view === "read") && /^\d+$/.test(id ?? "")) return { view, id: Number(id) };
   if (view === "review" && id) return { view, id };
-  return { view: view === "reading" || view === "library" || view === "import" ? view : "start" };
+  return { view: PAGES.find((page) => page === view) ?? "start" };
 }
 
-export function App() {
+export function App({ me, onMe, onSignOut }: { me: Me; onMe: (me: Me) => void; onSignOut: () => void }) {
   const [route, setRoute] = useState(routeFromHash);
   const [jobs, setJobs] = useState<Map<string, Job>>();
   const [books, reloadBooks] = useLoaded<CatalogueBook[]>(api.books);
   const [reading, reloadReading] = useLoaded<Reading | null>(api.reading);
+  const [readers, reloadReaders] = useLoaded<ReaderProgress[]>(api.readers);
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const { toasts, toast, dismiss } = useToasts();
   const input = useRef<HTMLInputElement>(null);
@@ -40,9 +45,9 @@ export function App() {
   useEffect(() => subscribe((update) => setJobs((current) => update(current ?? new Map())), setConnected), []);
   const wasConnected = useRef(true);
   useEffect(() => {
-    if (connected && !wasConnected.current) void Promise.all([reloadBooks(), reloadReading()]);
+    if (connected && !wasConnected.current) void Promise.all([reloadBooks(), reloadReading(), reloadReaders()]);
     wasConnected.current = connected;
-  }, [connected, reloadBooks, reloadReading]);
+  }, [connected, reloadBooks, reloadReading, reloadReaders]);
   useEffect(() => {
     const onHash = () => setRoute(routeFromHash());
     addEventListener("hashchange", onHash);
@@ -54,15 +59,21 @@ export function App() {
   const seen = useRef<string>(undefined);
   useEffect(() => {
     if (!jobs) return;
-    if (seen.current !== undefined && seen.current !== libraryState) void reloadBooks().then(reloadReading);
+    if (seen.current !== undefined && seen.current !== libraryState) void reloadBooks().then(() => Promise.all([reloadReading(), reloadReaders()]));
     seen.current = libraryState;
-  }, [jobs, libraryState, reloadBooks, reloadReading]);
+  }, [jobs, libraryState, reloadBooks, reloadReading, reloadReaders]);
+  const account = `${me.name} ${me.syncUsername}`;
+  const wasAccount = useRef(account);
+  useEffect(() => {
+    if (wasAccount.current !== account) void Promise.all([reloadReading(), reloadReaders()]);
+    wasAccount.current = account;
+  }, [account, reloadReading, reloadReaders]);
   // The e-reader syncs while this page is in the background.
   useEffect(() => {
-    const onShow = () => document.visibilityState === "visible" && void Promise.all([reloadBooks(), reloadReading()]);
+    const onShow = () => document.visibilityState === "visible" && void Promise.all([reloadBooks(), reloadReading(), reloadReaders()]);
     document.addEventListener("visibilitychange", onShow);
     return () => document.removeEventListener("visibilitychange", onShow);
-  }, [reloadBooks, reloadReading]);
+  }, [reloadBooks, reloadReading, reloadReaders]);
 
   const all = useMemo(() => [...(jobs?.values() ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [jobs]);
   const awaiting = all.filter((job) => job.status === "review");
@@ -75,7 +86,7 @@ export function App() {
         if (!was || was === job.status) continue;
         const name = job.title ?? job.fileName;
         if (job.status === "review") toast({ text: `${name} is ready for review`, link: ["Compare", `#/review/${job.id}`] });
-        if (job.status === "done") toast({ text: `${name} is in the library`, link: ["Open", `#/book/${job.bookId}`] });
+        if (job.status === "done") toast({ text: `${name} is in the library${job.error ? ", locked by DRM" : ""}`, link: ["Open", `#/book/${job.bookId}`] });
         if (job.status === "skipped") toast({ text: `${name} was already in the library`, link: ["Open", `#/book/${job.bookId}`] });
         if (job.status === "failed") toast({ text: `${name} failed: ${job.error}`, bad: true });
       }
@@ -99,7 +110,7 @@ export function App() {
   const jobOf = useMemo(() => new Map([...all].reverse().flatMap((job) => (job.bookId !== null && (job.status === "review" || job.status === "approving") ? [[job.bookId, job]] : []))) as Map<number, Job>, [all]);
 
   const view = route.view === "start" ? (reading.data === null ? "library" : "reading") : route.view;
-  const tab = { reading: "reading", library: "library", book: "library", read: "library", import: "import", review: "import" }[view];
+  const tab = { reading: "reading", together: "together", account: "account", library: "library", book: "library", read: "library", import: "import", review: "import" }[view];
   useScroll(view);
   const reviewing = route.view === "review" ? jobs?.get(route.id) : undefined;
   const over = useDropAnywhere(view !== "read" && reviewing?.status !== "review", send);
@@ -107,10 +118,20 @@ export function App() {
   let page;
   if (route.view === "read") {
     const book = books.data?.find((book) => book.id === route.id);
-    const format = book ? readableFormat(book.formats) : books.data || books.error ? "EPUB" : undefined;
-    page = format && (
+    const format = book ? readableIn(book) : books.data || books.error ? "EPUB" : undefined;
+    page = !format ? (
+      book && (
+        <div className="wrap state">
+          <h2>{book.title} can't be read here</h2>
+          <p>{book.locked ? "It is locked by DRM." : "The browser can't show any of its files."}</p>
+          <a className="btn btn--secondary" href={`#/book/${book.id}`}>
+            Back to the book
+          </a>
+        </div>
+      )
+    ) : (
       <Suspense>
-        <Reader key={route.id} id={route.id} format={format} book={book} reading={readings.get(route.id)} />
+        <Reader key={route.id} owner={me.id} id={route.id} format={format} book={book} reading={readings.get(route.id)} />
       </Suspense>
     );
   } else if (reviewing?.status === "review") {
@@ -122,7 +143,11 @@ export function App() {
   } else if (view === "import" || view === "review") {
     page = <Import jobs={all} onChoose={choose} />;
   } else if (view === "reading") {
-    page = <ReadingPage reading={reading} books={books.data ?? []} jobOf={jobOf} onRetry={reloadReading} />;
+    page = <ReadingPage canSync={me.canSync} reading={reading} books={books.data ?? []} jobOf={jobOf} onRetry={reloadReading} />;
+  } else if (view === "together") {
+    page = <Together readers={readers} me={me} onRetry={reloadReaders} />;
+  } else if (view === "account") {
+    page = <Account me={me} onMe={onMe} onSignOut={onSignOut} />;
   } else {
     page = (
       <Library
@@ -150,9 +175,9 @@ export function App() {
               <span className="wordmark__name">all-in-calibre</span>
             </a>
             <nav className="tabs" aria-label="Main">
-              {(["reading", "library", "import"] as const).map((name) => (
+              {(["reading", "together", "library", "import"] as const).map((name) => (
                 <a key={name} className="tab" href={`#/${name}`} aria-current={tab === name ? "page" : undefined}>
-                  {{ reading: "Reading", library: "Library", import: "Import" }[name]}
+                  {{ reading: "Reading", together: "Together", library: "Library", import: "Import" }[name]}
                   {name === "import" && awaiting.length > 0 && (
                     <span className="badge" aria-label={`${awaiting.length} waiting for review`}>
                       {awaiting.length}
@@ -161,6 +186,9 @@ export function App() {
                 </a>
               ))}
             </nav>
+            <a className="account-link" href="#/account" aria-label={`Account of ${me.name}`} aria-current={tab === "account" ? "page" : undefined}>
+              <span aria-hidden="true">{[...me.name][0]!.toUpperCase()}</span>
+            </a>
           </div>
         </header>
       )}

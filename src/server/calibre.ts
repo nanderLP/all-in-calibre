@@ -3,6 +3,7 @@ import { copyFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { run, ToolError } from "./exec.ts";
+import { LOCKED_TAG } from "./library.ts";
 
 /** The Calibre command-line tools, used on local files. */
 
@@ -36,12 +37,12 @@ export async function applyImportPlugins(file: string): Promise<string> {
 
 /**
  * The book's metadata: its own, with gaps filled from an online lookup when `lookup` is set.
- * The file's own title, authors and cover win over the lookup's.
+ * The file's own title, authors and cover win over the lookup's. A Locked Book gets the tag that says so.
  */
-export async function readMetadata(file: string, format: string, workDir: string, lookup: boolean): Promise<Metadata> {
+export async function readMetadata(file: string, format: string, workDir: string, lookup: boolean, locked: boolean): Promise<Metadata> {
   const opf = join(workDir, "metadata.opf");
   const ownCover = join(workDir, "cover.jpg");
-  const read = await python<Identity & { hasCover: boolean }>("read", file, format.toLowerCase(), opf, ownCover);
+  const read = await python<Identity & { hasCover: boolean }>("read", file, format.toLowerCase(), opf, ownCover, ...(locked ? [LOCKED_TAG] : []));
   let identity: Identity = read;
   let cover = read.hasCover ? ownCover : undefined;
 

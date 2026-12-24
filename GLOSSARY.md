@@ -1,6 +1,20 @@
 # all-in-calibre
 
-The reader's page for their books: what they read, the Calibre library they own, and the way new ebook files get into it as clean, readable EPUBs.
+The page for the books of people who share a library: what each of them reads, the Calibre library they own together, and the way new ebook files get into it as clean, readable EPUBs.
+
+## People
+
+**Reader**:
+Someone who can sign in. Readers share the Library and its Jobs; Reading Progress, Reading Days, Highlights and the place in the browser are each Reader's own.
+_Avoid_: user, member, account (that is a login on CrossPoint Sync)
+
+**Invite**:
+A link that works once and lets whoever opens it make a passkey for one Reader. Made on the machine that runs the app.
+_Avoid_: sign-up, registration
+
+**Together**:
+The view where Readers see each other's Reading Progress, pages and streaks, but no Highlights.
+_Avoid_: dashboard, social, feed
 
 ## Intake
 
@@ -31,13 +45,13 @@ Whether a Comic's pages turn left-to-right or right-to-left.
 _Avoid_: page progression, RTL mode
 
 **Locked Book**:
-A Drop whose content is protected by DRM and cannot be read.
+A Library Book whose files are protected by DRM: only the shop's own apps and devices can open them. It keeps its Original and never gets a Candidate.
 _Avoid_: encrypted book, protected file
 
 ## Library
 
 **Library**:
-The reader's Calibre library, reached through its content server.
+The Readers' Calibre library, reached through its content server.
 _Avoid_: calibre, database, collection
 
 **Library Book**:

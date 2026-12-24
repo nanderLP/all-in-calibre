@@ -2,7 +2,7 @@
 
 AZW3 and MOBI files open in the browser: next to their Candidate in a Review, and in the reader for Library Books that have no EPUB. A Review could only show the cover of such an Original before, which left nothing to compare. [foliate-js](https://github.com/johnfactotum/foliate-js) reads and renders them; EPUBs stay with epub.js.
 
-Books can contain scripts, and foliate-js cannot contain them: it shows a book's pages in this app's own origin, in a frame that has to allow scripts because of a WebKit bug. The app has no login (ADR 0005), so such a script could approve, reject and import. The server therefore sends a Content-Security-Policy with every page that allows only the app's own script files. Scripts and event handlers in a book do not run, and a book cannot load anything from other servers.
+Books can contain scripts, and foliate-js cannot contain them: it shows a book's pages in this app's own origin, in a frame that has to allow scripts because of a WebKit bug. Such a script would act as the Reader who is signed in: it could approve, reject and import, and read their sync login. The server therefore sends a Content-Security-Policy with every page that allows only the app's own script files. Scripts and event handlers in a book do not run, and a book cannot load anything from other servers.
 
 ## Consequences
 

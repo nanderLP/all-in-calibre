@@ -16,25 +16,35 @@ interface Place {
 }
 
 const SIZE_KEY = "reader:text-size";
-const placeKey = (id: number) => `reader:place:${id}`;
+const placeKey = (owner: string, id: number) => `reader:place:${owner}:${id}`;
 
-function lastPlace(id: number): Place | null {
+function lastPlace(key: string): Place | null {
   try {
-    return JSON.parse(localStorage.getItem(placeKey(id)) ?? "null") as Place | null;
+    return JSON.parse(localStorage.getItem(key) ?? "null") as Place | null;
   } catch {
     return null;
   }
+}
+
+interface Props {
+  /** Whose place it is: more than one Reader may use this browser. */
+  owner: string;
+  id: number;
+  format: ReadableFormat;
+  book: CatalogueBook | undefined;
+  reading: BookReading | undefined;
 }
 
 /**
  * Reads a Library Book. The place is kept in this browser only: the e-reader's own place is offered,
  * never changed (docs/adr/0008).
  */
-export function Reader({ id, format: best, book, reading }: { id: number; format: ReadableFormat; book: CatalogueBook | undefined; reading: BookReading | undefined }) {
+export function Reader({ owner, id, format: best, book, reading }: Props) {
+  const key = placeKey(owner, id);
   const pane = useRef<BookPaneHandle>(null);
   // An EPUB that arrives while the book is open must not take its place mid-page.
   const [format] = useState(best);
-  const [place] = useState(() => lastPlace(id));
+  const [place] = useState(() => lastPlace(key));
   const [fraction, setFraction] = useState<number | null>(null);
   const [answered, setAnswered] = useState(false);
   const [textSize, setTextSize] = useState(() => Number(localStorage.getItem(SIZE_KEY)) || 100);
@@ -52,9 +62,9 @@ export function Reader({ id, format: best, book, reading }: { id: number; format
         return pane.current?.seek(there);
       }
       setFraction(fraction);
-      localStorage.setItem(placeKey(id), JSON.stringify({ format, position, fraction, at: new Date().toISOString() } satisfies Place));
+      localStorage.setItem(key, JSON.stringify({ format, position, fraction, at: new Date().toISOString() } satisfies Place));
     },
-    [id, format],
+    [key, format],
   );
   const resize = (by: number) => {
     const next = Math.min(200, Math.max(70, textSize + by));

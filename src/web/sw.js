@@ -32,7 +32,7 @@ self.addEventListener("fetch", (event) => {
   const { origin, pathname } = new URL(request.url);
   if (request.method !== "GET" || origin !== location.origin || request.headers.has("range")) return;
 
-  if (/^\/api\/(books|reading|books\/\d+|books\/\d+\/cover)$/.test(pathname)) event.respondWith(serverFirst(event, DATA));
+  if (/^\/api\/(me|readers|books|reading|books\/\d+|books\/\d+\/cover)$/.test(pathname)) event.respondWith(serverFirst(event, DATA));
   // Only what the reader opens: a download is a navigation, and may be of any size.
   else if (/^\/api\/books\/\d+\/files\/\w+$/.test(pathname) && request.mode !== "navigate") event.respondWith(serverFirst(event, BOOKS));
   else if (pathname.startsWith("/api/")) return;
