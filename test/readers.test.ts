@@ -11,9 +11,10 @@ import { promisify } from "node:util";
 import { serve } from "@hono/node-server";
 import { passkeyAuth } from "../src/server/auth.ts";
 import type { Catalogue, CatalogueBook } from "../src/server/catalogue.ts";
-import { createApp, type EReaderSetup, type Me } from "../src/server/http.ts";
-import type { Intake } from "../src/server/intake.ts";
-import { sqliteJobStore } from "../src/server/jobs.ts";
+import { createApp, type EReaderSetup, type Me, type ShortcutSetup } from "../src/server/http.ts";
+import { IntakeError, type Intake } from "../src/server/intake.ts";
+import { sqliteJobStore, type Job } from "../src/server/jobs.ts";
+import { formatOf } from "../src/server/inspect.ts";
 import { sqliteReaderStore, type Reader, type ReaderStore } from "../src/server/readers.ts";
 import type { Reading } from "../src/server/reading.ts";
 import type { ReaderProgress } from "../src/server/together.ts";
@@ -26,6 +27,7 @@ const catalogue: Catalogue = { list: async () => [book], book: async () => null,
 let dataDir: string;
 let readers: ReaderStore;
 let base: string;
+let dropped: string[] = [];
 let sync: { url: string; server: Server };
 const closers: (() => void)[] = [];
 
@@ -33,11 +35,12 @@ before(async () => {
   sync = await fakeCrossPoint({ anna: { password: "anna-sync", percentage: 0.4 }, ben: { password: "ben-sync", percentage: 0.8 } });
 });
 beforeEach(async () => {
+  dropped = [];
   dataDir = await mkdtemp(join(tmpdir(), "aic-readers-"));
   await writeFile(join(dataDir, "index.html"), "The page");
   readers = sqliteReaderStore(join(dataDir, "readers.db"));
   const app = createApp({
-    intake: {} as Intake,
+    intake: { drop: async (file: File) => drop(file) } as Intake,
     jobs: sqliteJobStore(join(dataDir, "app.db")),
     catalogue,
     readers,
@@ -52,6 +55,12 @@ beforeEach(async () => {
   base = `http://localhost:${(server.address() as { port: number }).port}`;
 });
 after(() => closers.forEach((close) => close()));
+
+function drop({ name }: File): Job {
+  if (!formatOf(name)) throw new IntakeError(`${name} is not an ebook format Calibre can read.`, 415);
+  dropped.push(name);
+  return { id: name, fileName: name } as Job;
+}
 
 const browser = () => new Browser(base, ORIGIN);
 /** Someone with an account who is signed in. */
@@ -68,7 +77,7 @@ describe("without a session", () => {
   test("nothing but signing in answers", async () => {
     const closed = [
       ["GET", "/api/me"], ["GET", "/api/me/ereader"], ["PUT", "/api/me/name"], ["PUT", "/api/me/sync"], ["POST", "/api/me/passkeys"], ["POST", "/api/me/passkeys/options"],
-      ["DELETE", "/api/me/passkeys/x"], ["GET", "/api/books"], ["GET", "/api/books/7"], ["GET", "/api/books/7/cover"], ["GET", "/api/books/7/files/EPUB"], ["GET", "/api/reading"],
+      ["DELETE", "/api/me/passkeys/x"], ["POST", "/api/me/drop-key"], ["DELETE", "/api/me/drop-key"], ["POST", "/api/share"], ["GET", "/api/books"], ["GET", "/api/books/7"], ["GET", "/api/books/7/cover"], ["GET", "/api/books/7/files/EPUB"], ["GET", "/api/reading"],
       ["GET", "/api/readers"], ["GET", "/api/jobs"], ["GET", "/api/jobs/x/original"], ["GET", "/api/events"], ["POST", "/api/drops"], ["POST", "/api/jobs/approve"],
       ["DELETE", "/api/jobs/x"], ["GET", "/api/nothing"], ["GET", "/api/auth/nothing"], ["GET", "/%61pi/books"], ["GET", "/api/%62ooks"], ["GET", "/api/auth/../books"], ["GET", "/api/auth/%2e%2e/books"], ["GET", "/api/auth/..%2fbooks"],
     ] as const;
@@ -201,6 +210,77 @@ describe("invites and passkeys", () => {
     readers.remove(reader.id);
     assert.equal((await at.fetch("/api/books")).status, 401);
     assert.equal((await browser().signIn(device)).status, 401);
+  });
+});
+
+describe("sharing from an iPhone", () => {
+  const share = (key: string | null, files: Record<string, File | string>, init: RequestInit = {}) => {
+    const form = new FormData();
+    for (const [name, value] of Object.entries(files)) form.append(name, value);
+    // Like a Shortcut: no cookie, no origin.
+    return fetch(`${base}/api/share`, { method: "POST", body: form, headers: key === null ? {} : { authorization: `Bearer ${key}` }, ...init });
+  };
+  const makeKey = async (at: Browser) => (await json<ShortcutSetup>(await at.send("POST", "/api/me/drop-key"))).key;
+  const epub = (name = "Dune.epub") => new File(["PK\x03\x04" + "\0".repeat(26) + "mimetypeapplication/epub+zip"], name);
+
+  test("an upload key hands in files", async () => {
+    const { at } = await member("Anna");
+    assert.equal((await json<Me>(await at.fetch("/api/me"))).dropKey, null);
+    const made = await at.send("POST", "/api/me/drop-key");
+    assert.equal(made.headers.get("cache-control"), "no-store");
+    const { url, key } = await json<ShortcutSetup>(made);
+    assert.equal(url, `${ORIGIN}/api/share`);
+
+    const response = await share(key, { file: epub() });
+    assert.deepEqual([response.status, await response.text()], [202, "Dune.epub is on its way to the library."]);
+    const two = await share(key, { file: epub("A.epub"), other: epub("B.azw3") });
+    assert.equal(await two.text(), "2 books are on their way to the library.");
+    assert.deepEqual(dropped, ["Dune.epub", "A.epub", "B.azw3"]);
+
+    const text = await (await at.fetch("/api/me")).text();
+    assert.ok((JSON.parse(text) as Me).dropKey!.lastUsedAt);
+    assert.ok(!text.includes(key), "shown only once");
+  });
+
+  test("a file without its extension is recognised, and anything else is explained", async () => {
+    const key = await makeKey((await member("Anna")).at);
+    await share(key, { a: epub("Dune"), b: new File(["%PDF-1.7 x"], "Paper"), c: new File(["\0".repeat(60) + "BOOKMOBI"], "Emma") });
+    assert.deepEqual(dropped, ["Dune.epub", "Paper.pdf", "Emma.mobi"]);
+
+    const photo = await share(key, { file: new File(["x"], "photo.jpg") });
+    assert.equal(photo.status, 415);
+    assert.match(await photo.text(), /photo\.jpg is not an ebook/);
+    for (const files of [{}, { file: "just text" }, { file: new File([], "empty.epub") }]) assert.equal((await share(key, files as Record<string, File>)).status, 400);
+    assert.equal((await share(key, {}, { body: "raw", headers: { authorization: `Bearer ${key}` } })).status, 400);
+    assert.equal(dropped.length, 3);
+  });
+
+  test("the key opens nothing else, and nothing else opens the share address", async () => {
+    const { at } = await member("Anna");
+    const key = await makeKey(at);
+    for (const path of ["/api/me", "/api/books", "/api/jobs", "/api/events", "/api/readers", "/api/reading", "/api/share"]) {
+      const response = await fetch(base + path, { headers: { authorization: `Bearer ${key}`, cookie: `__Host-session=${key}` } });
+      assert.equal(response.status, 401, path);
+    }
+    const asDrop = await fetch(`${base}/api/drops`, { method: "POST", headers: { authorization: `Bearer ${key}`, origin: ORIGIN }, body: new FormData() });
+    assert.equal(asDrop.status, 401);
+
+    const session = at.cookie.split("=")[1]!;
+    for (const wrong of [null, "", "made-up", session]) assert.equal((await share(wrong, { file: epub() })).status, 401, String(wrong));
+    assert.equal((await share(null, { file: epub() }, { headers: { cookie: at.cookie, origin: ORIGIN } })).status, 401, "a session");
+    assert.equal(dropped.length, 0);
+  });
+
+  test("a new key replaces the old one, and it ends when removed or when its Reader goes", async () => {
+    const [anna, ben] = [await member("Anna"), await member("Ben")];
+    const [first, bens] = [await makeKey(anna.at), await makeKey(ben.at)];
+    const second = await makeKey(anna.at);
+    const works = async (key: string) => (await share(key, { file: epub() })).status === 202;
+    assert.deepEqual([await works(first), await works(second), await works(bens)], [false, true, true]);
+    assert.equal((await json<Me>(await anna.at.send("DELETE", "/api/me/drop-key"))).dropKey, null);
+    assert.deepEqual([await works(second), await works(bens)], [false, true]);
+    readers.remove(ben.reader.id);
+    assert.equal(await works(bens), false);
   });
 });
 

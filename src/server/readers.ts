@@ -38,7 +38,7 @@ export interface ReaderStore {
   list(): Reader[];
   rename(id: string, name: string): void;
   connect(id: string, crosspoint: CrossPointAccount): void;
-  /** Also removes their passkeys, sessions and Invites. */
+  /** Also removes their passkeys, sessions, Invites and Drop Key. */
   remove(id: string): void;
 
   passkeys(readerId: string): Passkey[];
@@ -60,6 +60,19 @@ export interface ReaderStore {
   /** Makes a session last its full time again. */
   extendSession(token: string): void;
   endSession(token: string): void;
+
+  /** Returns the secret; only its hash is kept. A Reader has one Drop Key: the one before stops working. */
+  makeDropKey(readerId: string): string;
+  dropKey(readerId: string): DropKey | undefined;
+  /** Whose Drop Key it is. Counts as using it. */
+  useDropKey(key: string): Reader | undefined;
+  removeDropKey(readerId: string): void;
+}
+
+/** Lets something that can't use a passkey hand in files, and nothing else. */
+export interface DropKey {
+  createdAt: string;
+  lastUsedAt: string | null;
 }
 
 const DAY_MS = 86_400_000;
@@ -79,7 +92,9 @@ export function sqliteReaderStore(path: string): ReaderStore {
     CREATE TABLE IF NOT EXISTS invites (
       hash TEXT PRIMARY KEY, readerId TEXT NOT NULL REFERENCES readers ON DELETE CASCADE, expiresAt INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions (
-      hash TEXT PRIMARY KEY, passkeyId TEXT NOT NULL REFERENCES passkeys ON DELETE CASCADE, expiresAt INTEGER NOT NULL)`);
+      hash TEXT PRIMARY KEY, passkeyId TEXT NOT NULL REFERENCES passkeys ON DELETE CASCADE, expiresAt INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS dropKeys (
+      readerId TEXT PRIMARY KEY REFERENCES readers ON DELETE CASCADE, hash TEXT NOT NULL UNIQUE, createdAt TEXT NOT NULL, lastUsedAt TEXT)`);
 
   type Row = Record<string, unknown>;
   const toReader = (row: Row): Reader => ({
@@ -142,6 +157,21 @@ export function sqliteReaderStore(path: string): ReaderStore {
       ),
     extendSession: (token) => void db.prepare("UPDATE sessions SET expiresAt = ? WHERE hash = ?").run(Date.now() + SESSION_DAYS * DAY_MS, hash(token)),
     endSession: (token) => void db.prepare("DELETE FROM sessions WHERE hash = ?").run(hash(token)),
+
+    makeDropKey(readerId) {
+      const key = secret();
+      db.prepare("INSERT OR REPLACE INTO dropKeys (readerId, hash, createdAt) VALUES (?, ?, ?)").run(readerId, hash(key), new Date().toISOString());
+      return key;
+    },
+    dropKey(readerId) {
+      const row = db.prepare("SELECT createdAt, lastUsedAt FROM dropKeys WHERE readerId = ?").get(readerId);
+      return row && ({ ...row } as unknown as DropKey);
+    },
+    useDropKey(key) {
+      const row = db.prepare("UPDATE dropKeys SET lastUsedAt = ? WHERE hash = ? RETURNING readerId").get(new Date().toISOString(), hash(key));
+      return row && store.get(row.readerId as string);
+    },
+    removeDropKey: (readerId) => void db.prepare("DELETE FROM dropKeys WHERE readerId = ?").run(readerId),
   };
   return store;
 }

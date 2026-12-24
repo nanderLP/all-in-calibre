@@ -29,6 +29,16 @@ export function formatOf(fileName: string): string | null {
   return null;
 }
 
+/** The extension of the common formats, judged by a file's first 128 bytes. */
+export function sniffExtension(start: Buffer): string | null {
+  const text = start.toString("latin1");
+  if (text.startsWith("%PDF-")) return ".pdf";
+  if (text.startsWith("PK") && text.includes("application/epub+zip")) return ".epub";
+  // Calibre reads AZW3 under this name too.
+  if (text.slice(60, 68) === "BOOKMOBI") return ".mobi";
+  return null;
+}
+
 export async function inspect(file: string, format: string): Promise<Inspection> {
   const result: Inspection = { format, kind: COMIC_FORMATS.has(format) ? "comic" : "text", locked: false, fixedLayout: false };
 

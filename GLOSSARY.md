@@ -12,6 +12,10 @@ _Avoid_: user, member, account (that is a login on CrossPoint Sync)
 A link that works once and lets whoever opens it make a passkey for one Reader. Made on the machine that runs the app.
 _Avoid_: sign-up, registration
 
+**Drop Key**:
+A secret that lets a Reader's iPhone Shortcut make Drops, and do nothing else. A Reader has at most one. Shown to them as "upload key".
+_Avoid_: API key, token, password
+
 **Together**:
 The view where Readers see each other's Reading Progress, pages and streaks, but no Highlights.
 _Avoid_: dashboard, social, feed

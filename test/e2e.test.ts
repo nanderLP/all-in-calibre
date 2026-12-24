@@ -17,7 +17,7 @@ import { serve } from "@hono/node-server";
 import { unzipSync, strFromU8, zipSync } from "fflate";
 import { run } from "../src/server/exec.ts";
 import { loadConfig, type Config } from "../src/server/config.ts";
-import { createApp } from "../src/server/http.ts";
+import { createApp, type ShortcutSetup } from "../src/server/http.ts";
 import { createIntake } from "../src/server/intake.ts";
 import { sqliteJobStore, type Job } from "../src/server/jobs.ts";
 import { calibredbLibrary } from "../src/server/library.ts";
@@ -77,6 +77,17 @@ describe("text books", () => {
   test("an EPUB goes into the library untouched, without a Review", async () => {
     const job = await waitFor(await drop(await textBook(`Epub Book ${runId}`, "epub")), "done");
     assert.deepEqual(await formats(job.bookId!), ["EPUB"]);
+  });
+
+  test("a book shared from an iPhone, with nothing but an upload key, goes into the library", async () => {
+    const { url, key } = (await (await fetch(`${base}/api/me/drop-key`, { method: "POST" })).json()) as ShortcutSetup;
+    const title = `Shared Book ${runId}`;
+    const body = new FormData();
+    body.append("file", new File([await readFile(await textBook(title, "azw3"))], `${title}.azw3`));
+    const response = await globalThis.fetch(base + new URL(url).pathname, { method: "POST", headers: { authorization: `Bearer ${key}` }, body });
+    assert.deepEqual([response.status, await response.text()], [202, `${title}.azw3 is on its way to the library.`]);
+    const job = (await get<Job[]>("/api/jobs")).find(({ fileName }) => fileName === `${title}.azw3`)!;
+    assert.deepEqual(await formats((await waitFor(job, "review")).bookId!), ["AZW3"]);
   });
 
   test("with NORMALISE_EPUBS, an EPUB lands as-is, then its normalised EPUB replaces it and the original is kept", async () => {

@@ -1,13 +1,13 @@
 import { startAuthentication, startRegistration, WebAuthnError } from "@simplewebauthn/browser";
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
-import type { EReaderSetup, Me } from "../server/http.ts";
+import type { EReaderSetup, Me, ShortcutSetup } from "../server/http.ts";
 import type { Job } from "../server/jobs.ts";
 import type { ReadingDirection } from "../server/comic.ts";
 import type { BookDetails, CatalogueBook } from "../server/catalogue.ts";
 import type { BookReading, Highlight, Reading, ReadingDay } from "../server/reading.ts";
 import type { ReaderProgress, SharedReading } from "../server/together.ts";
 
-export type { BookDetails, BookReading, CatalogueBook, EReaderSetup, Highlight, Job, Me, ReaderProgress, Reading, ReadingDay, ReadingDirection, SharedReading };
+export type { BookDetails, BookReading, CatalogueBook, EReaderSetup, Highlight, Job, Me, ReaderProgress, Reading, ReadingDay, ReadingDirection, SharedReading, ShortcutSetup };
 
 /** Sent to the window when the session is over, whichever request found out. */
 export const SIGNED_OUT = "signed-out";
@@ -66,6 +66,9 @@ export const api = {
   rename: (name: string) => send<Me>("PUT", "/api/me/name", { name }),
   connectSync: (username: string, password: string) => send<Me>("PUT", "/api/me/sync", { username, password }),
   eReader: () => call<EReaderSetup>("/api/me/ereader"),
+  /** Replaces the Drop Key there was. The key is never shown again. */
+  makeDropKey: () => post<ShortcutSetup>("/api/me/drop-key"),
+  removeDropKey: () => call<Me>("/api/me/drop-key", { method: "DELETE" }),
   /** How far everyone is. */
   readers: () => call<ReaderProgress[]>(`/api/readers?tz=${timezone()}`),
   books: () => call<CatalogueBook[]>("/api/books"),

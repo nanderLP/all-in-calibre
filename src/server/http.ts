@@ -15,7 +15,8 @@ import { ContentServerError } from "./contentServer.ts";
 import { IntakeError, type Intake } from "./intake.ts";
 import type { JobStore } from "./jobs.ts";
 import type { ReadingDirection } from "./comic.ts";
-import { SESSION_DAYS, type Reader, type ReaderStore } from "./readers.ts";
+import { formatOf, sniffExtension } from "./inspect.ts";
+import { SESSION_DAYS, type DropKey, type Reader, type ReaderStore } from "./readers.ts";
 import { checkCrossPoint, CrossPointError, CrossPointLoginError, crossPointReading } from "./reading.ts";
 import { progressOf } from "./together.ts";
 
@@ -69,6 +70,13 @@ export interface Me {
   syncUsername: string | null;
   /** Whether there is a CrossPoint Sync server to connect to. */
   canSync: boolean;
+  dropKey: DropKey | null;
+}
+
+/** What to type into the iPhone Shortcut. */
+export interface ShortcutSetup {
+  url: string;
+  key: string;
 }
 
 /** What to type into the e-reader. */
@@ -80,6 +88,9 @@ export interface EReaderSetup {
 }
 
 class BadRequest extends Error {}
+
+/** Shared files are held in memory while they arrive. */
+const SHARE_LIMIT = 500 * 1024 * 1024;
 
 type Env = { Variables: { reader: Reader } };
 
@@ -113,6 +124,44 @@ export function createApp({ intake, jobs, catalogue, readers, auth, crosspoint, 
     c.header("referrer-policy", "no-referrer");
     if (secure) c.header("strict-transport-security", "max-age=31536000");
   });
+
+  /** Hands in every file, and says which ones aren't ebooks. */
+  async function dropAll(files: File[]) {
+    const accepted = [];
+    const rejected = [];
+    for (const file of files) {
+      try {
+        accepted.push(await intake.drop(file));
+      } catch (error) {
+        if (!(error instanceof IntakeError)) throw error;
+        rejected.push({ fileName: file.name, error: error.message });
+      }
+    }
+    return { jobs: accepted, rejected };
+  }
+
+  /*
+   * For the iPhone Shortcut, which can't use a passkey (docs/adr/0014). The Drop Key only counts here, and here nothing else does.
+   * It isn't sent by a browser on its own like a cookie, so any origin will do. The Shortcut shows the answer as it is: plain text.
+   */
+  app.post(
+    "/api/share",
+    async (c, next) => {
+      const key = /^Bearer\s+(\S+)\s*$/i.exec(c.req.header("authorization") ?? "")?.[1];
+      if (!key || !readers.useDropKey(key)) return c.text("This upload key doesn't work. Make a new one under Account and put it into the Shortcut.", 401);
+      await next();
+    },
+    bodyLimit({ maxSize: SHARE_LIMIT, onError: (c) => c.text("This file is too large to share. Open the app and import it there.", 413) }),
+    async (c) => {
+      const form = await c.req.parseBody({ all: true });
+      const files = Object.values(form).flat().filter((value): value is File => value instanceof File && value.size > 0);
+      if (files.length === 0) return c.text("No file arrived. In the Shortcut, set Request Body to Form and add a File field that holds the Shortcut Input.", 400);
+      const { jobs, rejected } = await dropAll(await Promise.all(files.map(withExtension)));
+      const lines = rejected.map(({ error }) => error);
+      if (jobs.length > 0) lines.unshift(jobs.length === 1 ? `${jobs[0]!.fileName} is on its way to the library.` : `${jobs.length} books are on their way to the library.`);
+      return c.text(lines.join("\n"), jobs.length ? 202 : 415);
+    },
+  );
 
   // Changes only come from this app's own pages, not from another page the browser has open.
   app.use("/api/*", async (c, next) => {
@@ -155,7 +204,7 @@ export function createApp({ intake, jobs, catalogue, readers, auth, crosspoint, 
   const me = (id: string): Me => {
     const { name, crosspoint: account } = readers.get(id)!;
     const passkeys = readers.passkeys(id).map(({ id, label, createdAt, lastUsedAt }) => ({ id, label, createdAt, lastUsedAt }));
-    return { id, name, passkeys, syncUsername: account?.username ?? null, canSync: crosspoint !== null };
+    return { id, name, passkeys, syncUsername: account?.username ?? null, canSync: crosspoint !== null, dropKey: readers.dropKey(id) ?? null };
   };
   app.get("/api/me", (c) => {
     const token = getCookie(c, SESSION)!;
@@ -204,22 +253,21 @@ export function createApp({ intake, jobs, catalogue, readers, auth, crosspoint, 
     return c.json({ syncUrl: crosspoint.publicUrl, opdsUrl: `${crosspoint.publicUrl}/opds`, ...account } satisfies EReaderSetup);
   });
 
+  app.post("/api/me/drop-key", (c) => {
+    c.header("cache-control", "no-store");
+    return c.json({ url: `${origin}/api/share`, key: readers.makeDropKey(c.var.reader.id) } satisfies ShortcutSetup);
+  });
+  app.delete("/api/me/drop-key", (c) => {
+    readers.removeDropKey(c.var.reader.id);
+    return c.json(me(c.var.reader.id));
+  });
+
   app.post("/api/drops", async (c) => {
     const form = await c.req.parseBody({ all: true });
     const files = [form.files ?? form.file].flat().filter((value): value is File => value instanceof File);
     if (files.length === 0) throw new IntakeError("Send one or more files in the multipart field `files`.", 400);
-
-    const accepted = [];
-    const rejected = [];
-    for (const file of files) {
-      try {
-        accepted.push(await intake.drop(file));
-      } catch (error) {
-        if (!(error instanceof IntakeError)) throw error;
-        rejected.push({ fileName: file.name, error: error.message });
-      }
-    }
-    return c.json({ jobs: accepted, rejected }, accepted.length ? 202 : 415);
+    const result = await dropAll(files);
+    return c.json(result, result.jobs.length ? 202 : 415);
   });
 
   app.get("/api/jobs", (c) => c.json(jobs.list()));
@@ -298,6 +346,13 @@ export function createApp({ intake, jobs, catalogue, readers, auth, crosspoint, 
   app.use("/*", serveStatic({ root: webDir }));
   app.get("*", serveStatic({ root: webDir, path: "index.html" }));
   return app;
+}
+
+/** Some iPhone apps share a book under its bare title. */
+async function withExtension(file: File): Promise<File> {
+  if (formatOf(file.name)) return file;
+  const extension = sniffExtension(Buffer.from(await file.slice(0, 128).arrayBuffer()));
+  return extension ? new File([file], `${file.name}${extension}`) : file;
 }
 
 async function body<T extends object>(c: Context): Promise<T> {

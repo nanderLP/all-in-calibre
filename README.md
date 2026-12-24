@@ -69,9 +69,15 @@ Volumes: `/data` holds jobs, files waiting for review, and who can sign in along
 
 Open the app over HTTPS, then choose "Install app", or on an iPhone Share and "Add to Home Screen". The installed app also opens when the server can't be reached, with the library as it was and the last ten books you opened in the reader (`docs/adr/0010`).
 
+### Share books from an iPhone
+
+iPhones don't let web apps into the share sheet, but a Shortcut can hand files to this one. Under Account, "Make an upload key" shows the steps (`docs/adr/0014`). A shared file can be up to 500 MB.
+
 ## API
 
-The web UI uses this API. Every request needs the session cookie of a Reader who signed in with a passkey, and changes must come from `PUBLIC_URL` (the `Origin` header).
+`POST /api/share` takes files from anything that can't use a passkey, such as an iPhone Shortcut: multipart, with the header `Authorization: Bearer <upload key>`. It answers in plain text. Each person makes their own key under Account; it opens nothing else.
+
+The web UI uses the rest of this API. Every other request needs the session cookie of a Reader who signed in with a passkey, and changes must come from `PUBLIC_URL` (the `Origin` header).
 
 | | |
 |---|---|

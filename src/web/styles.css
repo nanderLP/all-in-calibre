@@ -396,6 +396,9 @@ a.stretch:hover b { color: var(--action); }
 .fields input:focus { outline: 2px solid var(--action); outline-offset: -1px; }
 .setup { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s-2) var(--s-5); align-items: baseline; margin: 0; }
 .setup dd { margin: 0; overflow-wrap: anywhere; user-select: all; }
+.steps { display: grid; gap: var(--s-3); margin: 0; padding-left: 1.4em; }
+.copy { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-2); padding: var(--s-2) var(--s-2) var(--s-2) var(--s-3); border-radius: var(--r-btn); background: var(--surface); }
+.copy code { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: all; }
 
 @media (max-width: 640px) {
   .setup { grid-template-columns: minmax(0, 1fr); gap: 0; }

@@ -4,7 +4,7 @@ The app is on the public internet and used by more than one person, so it needs 
 
 The Invite's secret comes after the `#` of the link, so it never reaches a server log. The database keeps only hashes of Invites and sessions.
 
-E-readers can't use passkeys. They never talk to this app: they sync, and download books through OPDS, at CrossPoint Sync, each Reader with their own login there. The app doesn't offer a second, weaker way in for them or for scripts.
+E-readers can't use passkeys. They never talk to this app: they sync, and download books through OPDS, at CrossPoint Sync, each Reader with their own login there. The app doesn't offer a second, weaker way in for them. The one exception, for handing in files, is in ADR 0014.
 
 ## Consequences
 

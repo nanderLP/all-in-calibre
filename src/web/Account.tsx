@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { api, type EReaderSetup, type Me } from "./api.ts";
+import { api, type EReaderSetup, type Me, type ShortcutSetup } from "./api.ts";
 import { dayOf, formatDay } from "./dates.ts";
 import { useAction } from "./parts.tsx";
 
@@ -15,6 +15,7 @@ export function Account({ me, onMe, onSignOut }: Props) {
       <Name me={me} onMe={onMe} />
       <Passkeys me={me} onMe={onMe} />
       {me.canSync && <EReader me={me} onMe={onMe} />}
+      <Shortcut me={me} onMe={onMe} />
       <div>
         <button className="btn btn--secondary" onClick={onSignOut}>
           Sign out
@@ -52,7 +53,6 @@ function Name({ me, onMe }: Omit<Props, "onSignOut">) {
 function Passkeys({ me, onMe }: Omit<Props, "onSignOut">) {
   const [add, adding, addError] = useAction(() => api.addPasskey().then(onMe));
   const [remove, removing, removeError] = useAction((id: string) => api.removePasskey(id).then(onMe));
-  const day = (moment: string) => formatDay(dayOf(moment), { day: "numeric", month: "short", year: "numeric" });
   return (
     <section>
       <h2>Passkeys</h2>
@@ -155,6 +155,99 @@ function SyncLogin({ me, onMe }: Omit<Props, "onSignOut">) {
     </>
   );
 }
+
+/** iPhones don't let web apps into the share sheet, but a Shortcut can hand files to this one. */
+function Shortcut({ me, onMe }: Omit<Props, "onSignOut">) {
+  const [setup, setSetup] = useState<ShortcutSetup>();
+  const [make, making, makeError] = useAction(async () => {
+    setSetup(await api.makeDropKey());
+    onMe(await api.me());
+  });
+  const [remove, removing, removeError] = useAction(async () => {
+    onMe(await api.removeDropKey());
+    setSetup(undefined);
+  });
+  const key = me.dropKey;
+  return (
+    <section>
+      <h2>Share from your iPhone</h2>
+      <p className="muted">
+        A Shortcut puts this library in the iPhone's share sheet. It needs an upload key, which can add books and nothing else.
+      </p>
+      {setup ? (
+        <ShortcutSteps setup={setup} />
+      ) : (
+        key && (
+          <p>
+            Your key was made on {day(key.createdAt)}
+            {key.lastUsedAt ? ` and last used on ${day(key.lastUsedAt)}` : " and not used yet"}. A new key replaces it.
+          </p>
+        )
+      )}
+      <div className="btn-row">
+        {!setup && (
+          <button className="btn btn--secondary" disabled={making} onClick={() => make()}>
+            {key ? "Make a new key" : "Make an upload key"}
+          </button>
+        )}
+        {setup && (
+          <button className="btn btn--secondary" onClick={() => setSetup(undefined)}>
+            Done
+          </button>
+        )}
+        {key && (
+          <button className="btn btn--secondary" disabled={removing} onClick={() => remove()}>
+            Remove the key
+          </button>
+        )}
+      </div>
+      <p className="bad" role="alert">{makeError ?? removeError}</p>
+    </section>
+  );
+}
+
+function ShortcutSteps({ setup }: { setup: ShortcutSetup }) {
+  return (
+    <>
+      <p>Do this on your iPhone now: the key is shown only this once.</p>
+      <ol className="steps">
+        <li>In the Shortcuts app, make a new shortcut and name it, for example "Add to Books".</li>
+        <li>
+          Open its details (the i button) and turn on <b>Show in Share Sheet</b>. In the block that appears at the top, tap <b>Any</b> and leave only <b>Files</b> on.
+        </li>
+        <li>
+          Add the action <b>Get Contents of URL</b> with this address:
+          <Copy value={setup.url} />
+        </li>
+        <li>
+          Tap <b>Show More</b> and set the method to <b>POST</b>. Add a header named <b>Authorization</b> with this text:
+          <Copy value={`Bearer ${setup.key}`} />
+        </li>
+        <li>
+          Set Request Body to <b>Form</b>. Add a field of the type <b>File</b>, name it <b>file</b>, and choose <b>Shortcut Input</b> as its value.
+        </li>
+        <li>
+          Add the action <b>Show Notification</b> with <b>Contents of URL</b> as its text, so you see whether it worked.
+        </li>
+      </ol>
+      <p className="muted">Then share a book and pick the Shortcut. The first time, allow it to connect to this library.</p>
+    </>
+  );
+}
+
+function Copy({ value }: { value: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <span className="copy">
+      <code className="mono">{value}</code>
+      <button className="btn btn--secondary" onClick={() => void navigator.clipboard.writeText(value).then(() => setCopied(true), () => {})}>
+        {copied ? "Copied" : "Copy"}
+      </button>
+    </span>
+  );
+}
+
+const day = (moment: string) => formatDay(dayOf(moment), { day: "numeric", month: "short", year: "numeric" });
 
 const submit = (action: () => void) => (event: FormEvent) => {
   event.preventDefault();
