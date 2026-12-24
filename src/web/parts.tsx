@@ -35,7 +35,7 @@ export function BookTitle({ book }: { book: Named }) {
   return book.bookId === null ? <>{book.title}</> : <a className="link" href={`#/book/${book.bookId}`}>{book.title}</a>;
 }
 
-export function Meter({ reading }: { reading: BookReading }) {
+export function Meter({ reading }: { reading: Pick<BookReading, "finished" | "progress"> }) {
   return (
     <span className={`meter ${reading.finished ? "meter--full" : ""}`} role="img" aria-label={reading.finished ? "Finished" : `${percent(reading.progress)} read`}>
       <i style={{ width: percent(reading.finished ? 1 : reading.progress) }} />
@@ -110,4 +110,19 @@ export function Tooltip() {
     return () => events.forEach((event) => document.removeEventListener(event, show));
   }, []);
   return tip && <div className="tip" role="tooltip" style={{ left: tip.x, top: tip.y }}>{tip.text}</div>;
+}
+
+/** Something a button does: runs once at a time and keeps what went wrong until the next try. */
+export function useAction<A extends unknown[]>(action: (...args: A) => Promise<unknown>): [run: (...args: A) => void, busy: boolean, error: string | undefined] {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const run = (...args: A) => {
+    if (busy) return;
+    setBusy(true);
+    setError(undefined);
+    action(...args)
+      .catch((error: Error) => setError(error.message))
+      .finally(() => setBusy(false));
+  };
+  return [run, busy, error];
 }

@@ -6,10 +6,10 @@ import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { BookDetails, CatalogueBook } from "../src/server/catalogue.ts";
 import { contentServerCatalogue } from "../src/server/catalogue.ts";
 import { contentServer } from "../src/server/contentServer.ts";
@@ -17,17 +17,29 @@ import { serve } from "@hono/node-server";
 import { unzipSync, strFromU8, zipSync } from "fflate";
 import { run } from "../src/server/exec.ts";
 import { loadConfig, type Config } from "../src/server/config.ts";
-import { createApp } from "../src/server/http.ts";
+import { createApp, type ShortcutSetup } from "../src/server/http.ts";
 import { createIntake } from "../src/server/intake.ts";
 import { sqliteJobStore, type Job } from "../src/server/jobs.ts";
 import { calibredbLibrary } from "../src/server/library.ts";
-import { crossPointReading, type Reading } from "../src/server/reading.ts";
+import { passkeyAuth } from "../src/server/auth.ts";
+import { sqliteReaderStore, type CrossPointAccount } from "../src/server/readers.ts";
+import type { Reading } from "../src/server/reading.ts";
+import { Browser, PasskeyDevice } from "./passkeyDevice.ts";
 
 const config = loadConfig();
 const runId = Math.random().toString(36).slice(2, 8);
 let base: string;
 let fixtures: string;
 const closers: (() => void)[] = [];
+/** Passkeys belong to this address, whichever port a test's app gets. */
+const publicUrl = "https://books.example.com";
+const browsers = new Map<string, Browser>();
+/** As the Reader who signed in to that app. */
+const fetch = (url: string, init?: RequestInit): Promise<Response> => {
+  const { origin, pathname, search } = new URL(url);
+  const browser = browsers.get(origin);
+  return browser ? browser.fetch(pathname + search, init) : globalThis.fetch(url, init);
+};
 
 before(async () => {
   fixtures = await mkdtemp(join(tmpdir(), "aic-fixtures-"));
@@ -35,23 +47,47 @@ before(async () => {
 });
 after(() => closers.forEach((close) => close()));
 
-/** The whole app on a free port, with its own jobs. Returns its base URL. */
-async function startApp({ calibre = config.calibre, crosspoint = config.crosspoint, normaliseEpubs = false }: Partial<Pick<Config, "calibre" | "crosspoint" | "normaliseEpubs">> = {}): Promise<string> {
+interface AppOptions extends Partial<Pick<Config, "calibre" | "normaliseEpubs">> {
+  crosspoint?: ({ url: string } & CrossPointAccount) | null;
+}
+
+/** The whole app on a free port, with its own jobs and one Reader who is signed in. Returns its base URL. */
+async function startApp({ calibre = config.calibre, crosspoint = null, normaliseEpubs = false }: AppOptions = {}): Promise<string> {
   const dataDir = await mkdtemp(join(tmpdir(), "aic-"));
   await mkdir(join(dataDir, "jobs"));
   const jobs = sqliteJobStore(join(dataDir, "app.db"));
   const intake = createIntake({ jobs, library: calibredbLibrary(calibre), dataDir, fetchMetadata: false, normaliseEpubs });
   const catalogue = contentServerCatalogue(contentServer(calibre));
-  const server = serve({ fetch: createApp({ intake, jobs, catalogue, reading: crosspoint && crossPointReading(crosspoint, catalogue), webDir: "dist/web" }).fetch, port: 0 });
+  const readers = sqliteReaderStore(join(dataDir, "readers.db"));
+  const reader = readers.create("Reader");
+  if (crosspoint) readers.connect(reader.id, crosspoint);
+  const auth = passkeyAuth(readers, publicUrl);
+  const app = createApp({ intake, jobs, catalogue, readers, auth, publicUrl, crosspoint: crosspoint && { url: crosspoint.url, publicUrl: crosspoint.url }, webDir: "dist/web" });
+  const server = serve({ fetch: app.fetch, port: 0 });
   await new Promise((resolve) => server.once("listening", resolve));
   closers.push(() => server.close());
-  return `http://localhost:${(server.address() as { port: number }).port}`;
+  const url = `http://localhost:${(server.address() as { port: number }).port}`;
+  const browser = new Browser(url, publicUrl);
+  assert.equal((await browser.acceptInvite(readers.invite(reader.id), new PasskeyDevice(publicUrl))).status, 204);
+  browsers.set(url, browser);
+  return url;
 }
 
 describe("text books", () => {
   test("an EPUB goes into the library untouched, without a Review", async () => {
     const job = await waitFor(await drop(await textBook(`Epub Book ${runId}`, "epub")), "done");
     assert.deepEqual(await formats(job.bookId!), ["EPUB"]);
+  });
+
+  test("a book shared from an iPhone, with nothing but an upload key, goes into the library", async () => {
+    const { url, key } = (await (await fetch(`${base}/api/me/drop-key`, { method: "POST" })).json()) as ShortcutSetup;
+    const title = `Shared Book ${runId}`;
+    const body = new FormData();
+    body.append("file", new File([await readFile(await textBook(title, "azw3"))], `${title}.azw3`));
+    const response = await globalThis.fetch(base + new URL(url).pathname, { method: "POST", headers: { authorization: `Bearer ${key}` }, body });
+    assert.deepEqual([response.status, await response.text()], [202, `${title}.azw3 is on its way to the library.`]);
+    const job = (await get<Job[]>("/api/jobs")).find(({ fileName }) => fileName === `${title}.azw3`)!;
+    assert.deepEqual(await formats((await waitFor(job, "review")).bookId!), ["AZW3"]);
   });
 
   test("with NORMALISE_EPUBS, an EPUB lands as-is, then its normalised EPUB replaces it and the original is kept", async () => {
@@ -148,7 +184,7 @@ describe("browsing the library", () => {
     const books = await get<CatalogueBook[]>("/api/books");
     const book = books.find((b) => b.id === id)!;
     assert.deepEqual({ ...book, added: "" }, {
-      id, title, authors: ["Test Author"], formats: ["EPUB"], series: { name: `Saga ${runId}`, index: 2 }, tags: ["Fiction", `Tag${runId}`], added: "",
+      id, title, authors: ["Test Author"], formats: ["EPUB"], locked: false, series: { name: `Saga ${runId}`, index: 2 }, tags: ["Fiction", `Tag${runId}`], added: "",
     });
     assert.ok(books.findIndex((b) => b.id === id) < books.findIndex((b) => b.title === older));
     assert.deepEqual(books.map((b) => b.added), books.map((b) => b.added).sort().reverse());
@@ -339,20 +375,68 @@ describe("reading on the e-reader", () => {
 
 const md5 = (text: string) => createHash("md5").update(text).digest("hex");
 
-describe("refusals", () => {
-  test("a DRM-locked EPUB fails without touching the library", async () => {
-    const file = await textBook(`Locked Book ${runId}`, "epub");
+describe("locked books", () => {
+  const title = `Locked Book ${runId}`;
+  const library = () => get<CatalogueBook[]>("/api/books");
+
+  async function lockedEpub(title: string): Promise<string> {
+    const file = await textBook(title, "epub");
     const entries = unzipSync(await readFile(file));
     entries["META-INF/encryption.xml"] = new TextEncoder().encode(
       `<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><enc:EncryptedData><enc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes128-cbc"/></enc:EncryptedData></encryption>`,
     );
+    for (const name of Object.keys(entries).filter((name) => name.endsWith(".html"))) entries[name] = randomBytes(entries[name]!.length);
     await writeFile(file, zipSync(entries));
+    return file;
+  }
 
-    const job = await waitFor(await drop(file), "failed");
+  test("a locked EPUB is kept byte for byte and marked, and dropping it again changes nothing", async () => {
+    const file = await lockedEpub(title);
+    const job = await waitFor(await drop(file), "done");
     assert.match(job.error!, /DRM/);
-    assert.equal(job.bookId, null);
+    const book = (await library()).find((book) => book.id === job.bookId)!;
+    assert.deepEqual([book.title, book.authors, book.formats, book.locked, book.tags], [title, ["Test Author"], ["EPUB"], true, ["DRM"]]);
+
+    const kept = unzipSync(new Uint8Array(await (await fetch(`${base}/api/books/${book.id}/files/EPUB`)).arrayBuffer()));
+    const dropped = unzipSync(await readFile(file));
+    const chapter = Object.keys(dropped).find((name) => name.endsWith(".html"))!;
+    assert.deepEqual(Buffer.from(kept[chapter]!), Buffer.from(dropped[chapter]!));
+    assert.ok("META-INF/encryption.xml" in kept);
+
+    assert.equal((await waitFor(await drop(file), "skipped")).bookId, book.id);
   });
 
+  test("a readable copy of the same work becomes its own book, and a locked one is then skipped", async () => {
+    const locked = (await library()).find((book) => book.title === title)!;
+    const open = await waitFor(await drop(await textBook(title, "epub")), "done");
+    assert.notEqual(open.bookId, locked.id);
+    assert.equal((await library()).find((book) => book.id === open.bookId)!.locked, false);
+    assert.equal((await waitFor(await drop(await lockedEpub(title)), "skipped")).bookId, open.bookId);
+  });
+
+  test("a locked MOBI and a PDF behind a password are kept too", async () => {
+    const mobi = await textBook(`Locked Mobi ${runId}`, "mobi");
+    const data = await readFile(mobi);
+    data.writeUInt16BE(2, data.readUInt32BE(78) + 12); // the encryption field of the first record
+    await writeFile(mobi, data);
+    // No tool here encrypts PDFs; password hashes that match nothing lock one just as well.
+    const pdf = join(dirname(mobi), `Locked Pdf ${runId}.pdf`);
+    const hash = "5a".repeat(32);
+    await writeFile(pdf, `%PDF-1.4
+1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj
+2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1>>\nendobj
+3 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]>>\nendobj
+4 0 obj\n<</Filter/Standard/V 1/R 2/P -4/O<${hash}>/U<${hash}>>>\nendobj
+trailer\n<</Root 1 0 R/Encrypt 4 0 R/ID[<${hash}><${hash}>]/Size 5>>\n%%EOF\n`);
+    for (const [file, format] of [[mobi, "MOBI"], [pdf, "PDF"]] as const) {
+      const job = await waitFor(await drop(file), "done");
+      const book = (await library()).find((book) => book.id === job.bookId)!;
+      assert.deepEqual([book.formats, book.locked], [[format], true], format);
+    }
+  });
+});
+
+describe("refusals", () => {
   test("the page around a book only runs the app's own scripts", async () => {
     for (const path of ["/", "/index.html", "/any/other/page"]) {
       const policy = (await fetch(base + path)).headers.get("content-security-policy") ?? "";
