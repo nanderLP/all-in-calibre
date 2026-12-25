@@ -16,5 +16,29 @@
   "shortcuts": [
     { "name": "Library", "url": "/#/library" },
     { "name": "Import", "url": "/#/import" }
-  ]
+  ],
+  "share_target": {
+    "action": "/share",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "files": [
+        {
+          "name": "files",
+          "accept": [
+            "application/epub+zip", ".epub", ".kepub",
+            "application/pdf", ".pdf",
+            "application/x-mobipocket-ebook", "application/vnd.amazon.ebook", "application/vnd.amazon.mobi8-ebook", ".mobi", ".azw", ".azw3", ".azw4", ".prc", ".pdb",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx",
+            "application/vnd.oasis.opendocument.text", ".odt",
+            "application/rtf", "text/rtf", ".rtf",
+            "application/x-fictionbook+xml", "application/x-fictionbook", ".fb2", ".fbz",
+            "application/vnd.comicbook+zip", "application/vnd.comicbook-rar", "application/x-cbz", "application/x-cbr", "application/x-cb7", ".cbz", ".cbr", ".cb7", ".cbc",
+            "image/vnd.djvu", ".djvu", ".lit", ".lrf", ".chm", ".txtz", ".htmlz",
+            "application/octet-stream"
+          ]
+        }
+      ]
+    }
+  }
 }

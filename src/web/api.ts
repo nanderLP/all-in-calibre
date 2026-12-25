@@ -16,7 +16,9 @@ export class SignedOutError extends Error {}
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
   if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    const body = (await response.json().catch(() => null)) as { error?: string; rejected?: unknown } | null;
+    // Drops none of which were taken: the answer says why, file by file.
+    if (body?.rejected) return body as T;
     if (response.status === 401 && !path.startsWith("/api/auth/")) {
       dispatchEvent(new Event(SIGNED_OUT));
       throw new SignedOutError(body?.error);
@@ -76,13 +78,14 @@ export const api = {
   /** Null when no e-reader is connected. */
   reading: () => call<Reading | null>(`/api/reading?tz=${timezone()}`),
   jobs: () => call<Job[]>("/api/jobs"),
-  drop(files: File[]) {
+  /** Fails when the server didn't get to look at the files. */
+  handIn(files: File[]) {
     const form = new FormData();
     for (const file of files) form.append("files", file);
-    return call<{ jobs: Job[]; rejected: { fileName: string; error: string }[] }>("/api/drops", { method: "POST", body: form }).catch(
-      (error: Error) => ({ jobs: [], rejected: files.map((file) => ({ fileName: file.name, error: error.message })) }),
-    );
+    return call<{ jobs: Job[]; rejected: { fileName: string; error: string }[] }>("/api/drops", { method: "POST", body: form });
   },
+  drop: (files: File[]) =>
+    api.handIn(files).catch((error: Error) => ({ jobs: [], rejected: files.map((file) => ({ fileName: file.name, error: error.message })) })),
   approve: (id: string, direction?: ReadingDirection) => post<Job>(`/api/jobs/${id}/approve`, { direction }),
   approveAll: (ids: string[]) => post<Job[]>("/api/jobs/approve", { ids }),
   reject: (id: string) => post<Job>(`/api/jobs/${id}/reject`),

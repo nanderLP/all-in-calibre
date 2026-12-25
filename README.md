@@ -69,6 +69,10 @@ Volumes: `/data` holds jobs, files waiting for review, and who can sign in along
 
 Open the app over HTTPS, then choose "Install app", or on an iPhone Share and "Add to Home Screen". The installed app also opens when the server can't be reached, with the library as it was and the last ten books you opened in the reader (`docs/adr/0010`).
 
+### Share books from Android
+
+Install the app with Chrome, then share an ebook file from another app and pick "Books". If you aren't signed in, the file waits on the phone until you are (`docs/adr/0015`). An app installed before this existed gets it when Chrome updates it, or straight away when you install it again.
+
 ### Share books from an iPhone
 
 iPhones don't let web apps into the share sheet, but a Shortcut can hand files to this one. Under Account, "Make an upload key" shows the steps (`docs/adr/0014`). A shared file can be up to 500 MB.
