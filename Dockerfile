@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:24-trixie-slim AS base
+FROM node:26-trixie-slim AS base
 RUN npm install -g pnpm@11 >/dev/null
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -13,7 +13,7 @@ RUN pnpm build
 FROM base AS deps
 RUN pnpm install --frozen-lockfile --prod
 
-FROM node:24-trixie-slim
+FROM node:26-trixie-slim
 # The official installer fetches the latest Calibre from calibre's own server and checks its signature (GitHub drops
 # the files of older releases). Docker caches this step: build with --no-cache to get a newer Calibre.
 # Calibre's bundled Qt needs these system libraries even headless; poppler and bsdtar handle PDFs and comic archives.

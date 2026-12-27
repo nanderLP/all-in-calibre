@@ -1,7 +1,8 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
-import { passkeyAuth } from "./auth.ts";
+import { atprotoLogin } from "./atproto.ts";
+import { accountAuth } from "./auth.ts";
 import { contentServerCatalogue } from "./catalogue.ts";
 import { loadConfig } from "./config.ts";
 import { contentServer } from "./contentServer.ts";
@@ -25,9 +26,9 @@ const intake = createIntake({
 intake.resume();
 const catalogue = contentServerCatalogue(contentServer(config.calibre));
 const readers = sqliteReaderStore(join(config.dataDir, "readers.db"));
-const app = createApp({ ...config, intake, jobs, catalogue, readers, auth: passkeyAuth(readers, config.publicUrl) });
+const app = createApp({ ...config, intake, jobs, catalogue, readers, auth: accountAuth(readers, atprotoLogin(config.publicUrl)) });
 
 serve({ fetch: app.fetch, port: config.port }, ({ port }) => {
   console.log(`all-in-calibre listening on :${port} for ${config.publicUrl}, library ${config.calibre.url}`);
-  if (readers.list().length === 0) console.log("Nobody can sign in yet. Make an invite: node src/server/cli.ts invite <name>");
+  if (!readers.list().some(({ account }) => account)) console.log("Nobody can sign in yet. Add someone: node src/server/cli.ts add <name> <handle>");
 });

@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { App } from "./App.tsx";
 import { api, SIGNED_OUT, SignedOutError, type Me } from "./api.ts";
-import { AcceptInvite, SignIn } from "./SignIn.tsx";
+import { SignIn } from "./SignIn.tsx";
 
 const RETRY_MS = 5000;
-
-const inviteFromHash = () => /^#\/invite\/([\w-]+)$/.exec(location.hash)?.[1];
 
 /** What the service worker kept for the Reader who was here (sw.js) must not reach the next one. */
 const forget = () => Promise.all(["data", "books"].map((name) => ("caches" in window ? caches.delete(name) : false)));
@@ -15,7 +13,6 @@ export function Root() {
   /** Null when nobody is signed in, undefined as long as that isn't known. */
   const [me, setMe] = useState<Me | null>();
   const [error, setError] = useState<string>();
-  const [invite, setInvite] = useState(inviteFromHash);
 
   const load = useCallback(
     () =>
@@ -27,13 +24,10 @@ export function Root() {
   );
   useEffect(() => {
     const onSignedOut = () => void forget().then(() => setMe(null));
-    const onHash = () => setInvite(inviteFromHash());
     addEventListener(SIGNED_OUT, onSignedOut);
-    addEventListener("hashchange", onHash);
     void load();
     return () => {
       removeEventListener(SIGNED_OUT, onSignedOut);
-      removeEventListener("hashchange", onHash);
     };
   }, [load]);
   useEffect(() => {
@@ -42,14 +36,6 @@ export function Root() {
     return () => clearInterval(timer);
   }, [error, me, load]);
 
-  const entered = async () => {
-    await forget();
-    if (inviteFromHash()) {
-      history.replaceState(null, "", "#/");
-      setInvite(undefined);
-    }
-    await load();
-  };
   const signOut = async () => {
     await api.signOut();
     await forget();
@@ -57,9 +43,8 @@ export function Root() {
     setMe(null);
   };
 
-  if (invite) return <AcceptInvite key={invite} invite={invite} onEntered={entered} />;
   if (me) return <App key={me.id} me={me} onMe={setMe} onSignOut={signOut} />;
-  if (me === null) return <SignIn onEntered={entered} />;
+  if (me === null) return <SignIn />;
   return error ? (
     <main className="wrap state" role="alert">
       <h2>Your server can't be reached</h2>

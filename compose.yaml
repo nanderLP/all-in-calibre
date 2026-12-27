@@ -6,8 +6,8 @@ services:
     ports:
       - "3000:3000"
     environment:
-      # The address you open the app at. Passkeys only work there, and only over HTTPS or on localhost.
-      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
+      # The address you open the app at. Signing in returns there. HTTPS, or 127.0.0.1 (not localhost).
+      PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:3000}
       # The content server's URL; the part after # is the library id (its folder name, spaces as _).
       CALIBRE_URL: ${CALIBRE_URL:-}
       CALIBRE_USERNAME: ${CALIBRE_USERNAME:-}

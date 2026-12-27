@@ -13,7 +13,7 @@ export function Account({ me, onMe, onSignOut }: Props) {
   return (
     <div className="wrap account">
       <Name me={me} onMe={onMe} />
-      <Passkeys me={me} onMe={onMe} />
+      <SignedInAs me={me} />
       {me.canSync && <EReader me={me} onMe={onMe} />}
       <Shortcut me={me} onMe={onMe} />
       <div>
@@ -50,33 +50,11 @@ function Name({ me, onMe }: Omit<Props, "onSignOut">) {
   );
 }
 
-function Passkeys({ me, onMe }: Omit<Props, "onSignOut">) {
-  const [add, adding, addError] = useAction(() => api.addPasskey().then(onMe));
-  const [remove, removing, removeError] = useAction((id: string) => api.removePasskey(id).then(onMe));
+function SignedInAs({ me: { account } }: Pick<Props, "me">) {
   return (
     <section>
-      <h2>Passkeys</h2>
-      <p className="muted">A second one, on another device, lets you in when you lose the first.</p>
-      <ul className="files">
-        {me.passkeys.map((passkey) => (
-          <li key={passkey.id}>
-            <span>{passkey.label}</span>
-            <span className="muted small">
-              Added {day(passkey.createdAt)}
-              {passkey.lastUsedAt && `, last used ${day(passkey.lastUsedAt)}`}
-            </span>
-            {me.passkeys.length > 1 && (
-              <button className="quiet" disabled={removing} onClick={() => remove(passkey.id)}>
-                Remove
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
-      <button className="btn btn--secondary" disabled={adding} onClick={() => add()}>
-        Add a passkey
-      </button>
-      <p className="bad" role="alert">{addError ?? removeError}</p>
+      <h2>Your account</h2>
+      <p className="muted">You sign in as {account.handle ? `@${account.handle}` : account.did}. To use another account, ask the person who runs this library.</p>
     </section>
   );
 }

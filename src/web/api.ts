@@ -1,5 +1,3 @@
-import { startAuthentication, startRegistration, WebAuthnError } from "@simplewebauthn/browser";
-import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 import type { EReaderSetup, Me, ShortcutSetup } from "../server/http.ts";
 import type { Job } from "../server/jobs.ts";
 import type { ReadingDirection } from "../server/comic.ts";
@@ -33,38 +31,14 @@ const send = <T>(method: "POST" | "PUT", path: string, body?: unknown) =>
 const post = <T>(path: string, body?: unknown) => send<T>("POST", path, body);
 const timezone = () => new Date().getTimezoneOffset();
 
-/** Runs the browser's own passkey dialog, with errors a person can act on. */
-async function ask<T>(dialog: () => Promise<T>): Promise<T> {
-  try {
-    return await dialog();
-  } catch (error) {
-    if (error instanceof WebAuthnError && error.code === "ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED") throw new Error("This device already has your passkey.");
-    if (error instanceof Error && error.name === "NotAllowedError") throw new Error("No passkey was used. Try again when you're ready.");
-    if (!("PublicKeyCredential" in window)) throw new Error("This browser can't use passkeys here. Open the page over HTTPS in a current browser.");
-    throw error;
-  }
-}
-
 export const api = {
   me: () => call<Me>("/api/me"),
-  async signIn() {
-    const optionsJSON = await post<PublicKeyCredentialRequestOptionsJSON>("/api/auth/login/options");
-    const response = await ask(() => startAuthentication({ optionsJSON }));
-    await post<void>("/api/auth/login", { response });
+  /** Leaves this page for the account's own server, which sends the browser back. */
+  async signIn(handle: string) {
+    const { url } = await post<{ url: string }>("/api/auth/login", { handle });
+    location.assign(url);
   },
   signOut: () => post<void>("/api/auth/logout"),
-  invite: (invite: string) => post<{ name: string; options: PublicKeyCredentialCreationOptionsJSON }>("/api/auth/invite/options", { invite }),
-  async acceptInvite(invite: string) {
-    const { options } = await api.invite(invite);
-    const response = await ask(() => startRegistration({ optionsJSON: options }));
-    await post<void>("/api/auth/invite", { invite, response });
-  },
-  async addPasskey() {
-    const optionsJSON = await post<PublicKeyCredentialCreationOptionsJSON>("/api/me/passkeys/options");
-    const response = await ask(() => startRegistration({ optionsJSON }));
-    return post<Me>("/api/me/passkeys", { response });
-  },
-  removePasskey: (id: string) => call<Me>(`/api/me/passkeys/${id}`, { method: "DELETE" }),
   rename: (name: string) => send<Me>("PUT", "/api/me/name", { name }),
   connectSync: (username: string, password: string) => send<Me>("PUT", "/api/me/sync", { username, password }),
   eReader: () => call<EReaderSetup>("/api/me/ereader"),

@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import type { Account } from "./atproto.ts";
 
 /** A login on the CrossPoint Sync server. */
 export interface CrossPointAccount {
@@ -12,21 +13,10 @@ export interface CrossPointAccount {
 export interface Reader {
   id: string;
   name: string;
+  /** Who they are on atproto, null until someone links it. */
+  account: Account | null;
   /** Null as long as this Reader has no e-reader connected. */
   crosspoint: CrossPointAccount | null;
-}
-
-export interface Passkey {
-  /** The WebAuthn credential id, base64url. */
-  id: string;
-  readerId: string;
-  publicKey: Uint8Array<ArrayBuffer>;
-  counter: number;
-  transports: string[];
-  /** The kind of device it was made on, to tell passkeys apart. */
-  label: string;
-  createdAt: string;
-  lastUsedAt: string | null;
 }
 
 export interface ReaderStore {
@@ -38,24 +28,15 @@ export interface ReaderStore {
   list(): Reader[];
   rename(id: string, name: string): void;
   connect(id: string, crosspoint: CrossPointAccount): void;
-  /** Also removes their passkeys, sessions, Invites and Drop Key. */
+  /** Also removes their sessions and Drop Key. */
   remove(id: string): void;
 
-  passkeys(readerId: string): Passkey[];
-  passkey(id: string): Passkey | undefined;
-  addPasskey(passkey: Omit<Passkey, "createdAt" | "lastUsedAt">): void;
-  usedPasskey(id: string, counter: number): void;
-  /** Also ends the sessions it started. */
-  removePasskey(readerId: string, id: string): void;
-
-  /** Returns the secret for the link; only its hash is kept. */
-  invite(readerId: string): string;
-  invited(token: string): Reader | undefined;
-  /** Uses up the Invite. False when it was used or ran out in the meantime. */
-  redeem(token: string): boolean;
+  withAccount(did: string): Reader | undefined;
+  /** The account this Reader signs in with. Another one than before ends their sessions. */
+  link(id: string, account: Account): void;
 
   /** Returns the secret for the cookie; only its hash is kept. */
-  startSession(passkeyId: string): string;
+  startSession(readerId: string): string;
   session(token: string): Reader | undefined;
   /** Makes a session last its full time again. */
   extendSession(token: string): void;
@@ -69,7 +50,7 @@ export interface ReaderStore {
   removeDropKey(readerId: string): void;
 }
 
-/** Lets something that can't use a passkey hand in files, and nothing else. */
+/** Lets something that can't sign in hand in files, and nothing else. */
 export interface DropKey {
   createdAt: string;
   lastUsedAt: string | null;
@@ -77,7 +58,6 @@ export interface DropKey {
 
 const DAY_MS = 86_400_000;
 export const SESSION_DAYS = 90;
-export const INVITE_DAYS = 7;
 
 export function sqliteReaderStore(path: string): ReaderStore {
   // The command line tool writes to the same file while the app runs.
@@ -86,23 +66,22 @@ export function sqliteReaderStore(path: string): ReaderStore {
   db.exec(`PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS readers (
       id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, syncUsername TEXT, syncPassword TEXT, createdAt TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS passkeys (
-      id TEXT PRIMARY KEY, readerId TEXT NOT NULL REFERENCES readers ON DELETE CASCADE, publicKey BLOB NOT NULL, counter INTEGER NOT NULL,
-      transports TEXT NOT NULL, label TEXT NOT NULL, createdAt TEXT NOT NULL, lastUsedAt TEXT);
-    CREATE TABLE IF NOT EXISTS invites (
+    CREATE TABLE IF NOT EXISTS accountSessions (
       hash TEXT PRIMARY KEY, readerId TEXT NOT NULL REFERENCES readers ON DELETE CASCADE, expiresAt INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS sessions (
-      hash TEXT PRIMARY KEY, passkeyId TEXT NOT NULL REFERENCES passkeys ON DELETE CASCADE, expiresAt INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS dropKeys (
       readerId TEXT PRIMARY KEY REFERENCES readers ON DELETE CASCADE, hash TEXT NOT NULL UNIQUE, createdAt TEXT NOT NULL, lastUsedAt TEXT)`);
+  // A database from the time of passkeys keeps its old tables, so that version can still open it (docs/adr/0016).
+  const columns = db.prepare("SELECT name FROM pragma_table_info('readers')").all().map(({ name }) => name);
+  if (!columns.includes("did")) db.exec("ALTER TABLE readers ADD COLUMN did TEXT; ALTER TABLE readers ADD COLUMN handle TEXT");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS readersByDid ON readers (did)");
 
   type Row = Record<string, unknown>;
   const toReader = (row: Row): Reader => ({
     id: row.id as string,
     name: row.name as string,
+    account: row.did === null ? null : { did: row.did as string, handle: row.handle as string | null },
     crosspoint: row.syncUsername === null ? null : { username: row.syncUsername as string, password: row.syncPassword as string },
   });
-  const toPasskey = (row: Row) => ({ ...row, publicKey: new Uint8Array(row.publicKey as Uint8Array), transports: JSON.parse(row.transports as string) }) as Passkey;
   const reader = (row: Row | undefined) => (row ? toReader(row) : undefined);
 
   const store: ReaderStore = {
@@ -118,45 +97,28 @@ export function sqliteReaderStore(path: string): ReaderStore {
     connect: (id, { username, password }) => void db.prepare("UPDATE readers SET syncUsername = ?, syncPassword = ? WHERE id = ?").run(username, password, id),
     remove: (id) => void db.prepare("DELETE FROM readers WHERE id = ?").run(id),
 
-    passkeys: (readerId) => db.prepare("SELECT * FROM passkeys WHERE readerId = ? ORDER BY createdAt").all(readerId).map(toPasskey),
-    passkey(id) {
-      const row = db.prepare("SELECT * FROM passkeys WHERE id = ?").get(id);
-      return row && toPasskey(row);
+    withAccount: (did) => reader(db.prepare("SELECT * FROM readers WHERE did = ?").get(did)),
+    link(id, { did, handle }) {
+      if (store.get(id)?.account?.did !== did) db.prepare("DELETE FROM accountSessions WHERE readerId = ?").run(id);
+      db.prepare("UPDATE readers SET did = ?, handle = ? WHERE id = ?").run(did, handle, id);
     },
-    addPasskey({ id, readerId, publicKey, counter, transports, label }) {
-      db.prepare("INSERT INTO passkeys (id, readerId, publicKey, counter, transports, label, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
-        id, readerId, publicKey, counter, JSON.stringify(transports), label, new Date().toISOString(),
-      );
-    },
-    usedPasskey: (id, counter) => void db.prepare("UPDATE passkeys SET counter = ?, lastUsedAt = ? WHERE id = ?").run(counter, new Date().toISOString(), id),
-    removePasskey: (readerId, id) => void db.prepare("DELETE FROM passkeys WHERE id = ? AND readerId = ?").run(id, readerId),
 
-    invite(readerId) {
+    startSession(readerId) {
       const token = secret();
-      db.prepare("DELETE FROM invites WHERE expiresAt <= ?").run(Date.now());
-      db.prepare("INSERT INTO invites (hash, readerId, expiresAt) VALUES (?, ?, ?)").run(hash(token), readerId, Date.now() + INVITE_DAYS * DAY_MS);
-      return token;
-    },
-    invited: (token) =>
-      reader(db.prepare("SELECT readers.* FROM invites JOIN readers ON readers.id = readerId WHERE hash = ? AND expiresAt > ?").get(hash(token), Date.now())),
-    redeem: (token) => db.prepare("DELETE FROM invites WHERE hash = ? AND expiresAt > ?").run(hash(token), Date.now()).changes === 1,
-
-    startSession(passkeyId) {
-      const token = secret();
-      db.prepare("DELETE FROM sessions WHERE expiresAt <= ?").run(Date.now());
-      db.prepare("INSERT INTO sessions (hash, passkeyId, expiresAt) VALUES (?, ?, ?)").run(hash(token), passkeyId, Date.now() + SESSION_DAYS * DAY_MS);
+      db.prepare("DELETE FROM accountSessions WHERE expiresAt <= ?").run(Date.now());
+      db.prepare("INSERT INTO accountSessions (hash, readerId, expiresAt) VALUES (?, ?, ?)").run(hash(token), readerId, Date.now() + SESSION_DAYS * DAY_MS);
       return token;
     },
     session: (token) =>
       reader(
         db
           .prepare(
-            "SELECT readers.* FROM sessions JOIN passkeys ON passkeys.id = passkeyId JOIN readers ON readers.id = readerId WHERE hash = ? AND expiresAt > ?",
+            "SELECT readers.* FROM accountSessions JOIN readers ON readers.id = readerId WHERE hash = ? AND expiresAt > ?",
           )
           .get(hash(token), Date.now()),
       ),
-    extendSession: (token) => void db.prepare("UPDATE sessions SET expiresAt = ? WHERE hash = ?").run(Date.now() + SESSION_DAYS * DAY_MS, hash(token)),
-    endSession: (token) => void db.prepare("DELETE FROM sessions WHERE hash = ?").run(hash(token)),
+    extendSession: (token) => void db.prepare("UPDATE accountSessions SET expiresAt = ? WHERE hash = ?").run(Date.now() + SESSION_DAYS * DAY_MS, hash(token)),
+    endSession: (token) => void db.prepare("DELETE FROM accountSessions WHERE hash = ?").run(hash(token)),
 
     makeDropKey(readerId) {
       const key = secret();

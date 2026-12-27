@@ -5,11 +5,13 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { mkdtemp, stat, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { serve } from "@hono/node-server";
-import { passkeyAuth } from "../src/server/auth.ts";
+import { atprotoLogin } from "../src/server/atproto.ts";
+import { accountAuth } from "../src/server/auth.ts";
 import type { Catalogue, CatalogueBook } from "../src/server/catalogue.ts";
 import { createApp, type EReaderSetup, type Me, type ShortcutSetup } from "../src/server/http.ts";
 import { IntakeError, type Intake } from "../src/server/intake.ts";
@@ -18,7 +20,8 @@ import { formatOf } from "../src/server/inspect.ts";
 import { sqliteReaderStore, type Reader, type ReaderStore } from "../src/server/readers.ts";
 import type { Reading } from "../src/server/reading.ts";
 import type { ReaderProgress } from "../src/server/together.ts";
-import { Browser, PasskeyDevice } from "./passkeyDevice.ts";
+import { fakeAtproto, type FakeAtproto } from "./atproto.ts";
+import { Browser } from "./browser.ts";
 
 const ORIGIN = "https://books.example.com";
 const book: CatalogueBook = { id: 7, title: "Dune", authors: ["Frank Herbert"], formats: ["EPUB"], locked: false, series: null, tags: [], added: "2026-01-01T00:00:00Z" };
@@ -27,6 +30,7 @@ const catalogue: Catalogue = { list: async () => [book], book: async () => null,
 let dataDir: string;
 let readers: ReaderStore;
 let base: string;
+let atproto: FakeAtproto;
 let dropped: string[] = [];
 let sync: { url: string; server: Server };
 const closers: (() => void)[] = [];
@@ -36,6 +40,9 @@ before(async () => {
 });
 beforeEach(async () => {
   dropped = [];
+  const network = await fakeAtproto();
+  atproto = network;
+  closers.push(() => network.close());
   dataDir = await mkdtemp(join(tmpdir(), "aic-readers-"));
   await writeFile(join(dataDir, "index.html"), "The page");
   readers = sqliteReaderStore(join(dataDir, "readers.db"));
@@ -44,7 +51,7 @@ beforeEach(async () => {
     jobs: sqliteJobStore(join(dataDir, "app.db")),
     catalogue,
     readers,
-    auth: passkeyAuth(readers, ORIGIN),
+    auth: accountAuth(readers, atprotoLogin(ORIGIN, atproto.network)),
     crosspoint: { url: sync.url, publicUrl: "https://sync.example.com" },
     publicUrl: ORIGIN,
     webDir: dataDir,
@@ -63,21 +70,19 @@ function drop({ name }: File): Job {
 }
 
 const browser = () => new Browser(base, ORIGIN);
-/** Someone with an account who is signed in. */
-async function member(name: string): Promise<{ reader: Reader; device: PasskeyDevice; at: Browser }> {
-  const reader = readers.create(name);
-  const [device, at] = [new PasskeyDevice(ORIGIN), browser()];
-  const response = await at.acceptInvite(readers.invite(reader.id), device);
-  assert.equal(response.status, 204, await response.text());
-  return { reader, device, at };
+/** Someone who was added and is signed in. */
+async function member(name: string): Promise<{ reader: Reader; handle: string; at: Browser }> {
+  const [reader, handle, at] = [readers.create(name), `${name.toLowerCase().replace(" ", "-")}.test`, browser()];
+  readers.link(reader.id, { did: atproto.account(handle), handle });
+  assert.equal((await atproto.signIn(at, handle)).headers.get("location"), "/");
+  return { reader, handle, at };
 }
 const json = async <T>(response: Response) => (assert.ok(response.ok, await response.clone().text()), (await response.json()) as T);
 
 describe("without a session", () => {
   test("nothing but signing in answers", async () => {
     const closed = [
-      ["GET", "/api/me"], ["GET", "/api/me/ereader"], ["PUT", "/api/me/name"], ["PUT", "/api/me/sync"], ["POST", "/api/me/passkeys"], ["POST", "/api/me/passkeys/options"],
-      ["DELETE", "/api/me/passkeys/x"], ["POST", "/api/me/drop-key"], ["DELETE", "/api/me/drop-key"], ["POST", "/api/share"], ["GET", "/api/books"], ["GET", "/api/books/7"], ["GET", "/api/books/7/cover"], ["GET", "/api/books/7/files/EPUB"], ["GET", "/api/reading"],
+      ["GET", "/api/me"], ["GET", "/api/me/ereader"], ["PUT", "/api/me/name"], ["PUT", "/api/me/sync"], ["POST", "/api/me/drop-key"], ["DELETE", "/api/me/drop-key"], ["POST", "/api/share"], ["GET", "/api/books"], ["GET", "/api/books/7"], ["GET", "/api/books/7/cover"], ["GET", "/api/books/7/files/EPUB"], ["GET", "/api/reading"],
       ["GET", "/api/readers"], ["GET", "/api/jobs"], ["GET", "/api/jobs/x/original"], ["GET", "/api/events"], ["POST", "/api/drops"], ["POST", "/api/jobs/approve"],
       ["DELETE", "/api/jobs/x"], ["GET", "/api/nothing"], ["GET", "/api/auth/nothing"], ["GET", "/%61pi/books"], ["GET", "/api/%62ooks"], ["GET", "/api/auth/../books"], ["GET", "/api/auth/%2e%2e/books"], ["GET", "/api/auth/..%2fbooks"],
     ] as const;
@@ -95,105 +100,105 @@ describe("without a session", () => {
   test("a made-up cookie doesn't help", async () => {
     const at = browser();
     for (const cookie of ["__Host-session=abc", "__Host-session=", "session=abc", "__Host-session=' OR 1=1 --"]) {
-      at.cookie = cookie;
-      assert.equal((await at.fetch("/api/me")).status, 401, cookie);
+      assert.equal((await at.fetch("/api/me", { headers: { cookie } })).status, 401, cookie);
     }
   });
 });
 
-describe("invites and passkeys", () => {
-  test("an invite makes a passkey, which signs in on its own from then on", async () => {
-    const { reader, device, at } = await member("Anna");
+describe("signing in with an account", () => {
+  test("someone who was added signs in, and the app keeps nothing of their account", async () => {
+    const { reader, handle } = await member("Anna");
+    assert.equal(atproto.revoked, 1, "the tokens are given back");
+    const at = browser();
+    const response = await atproto.signIn(at, `@${handle}`);
+    assert.deepEqual([response.status, response.headers.get("location")], [303, "/"]);
+    const cookie = response.headers.getSetCookie().find((set) => set.startsWith("__Host-session="))!;
+    for (const part of [/HttpOnly/i, /Secure/i, /SameSite=Strict/i, /Path=\//i]) assert.match(cookie, part);
+    assert.deepEqual([...at.cookies.keys()], ["__Host-session"], "nothing left of the sign-in");
     const me = await json<Me>(await at.fetch("/api/me"));
-    assert.deepEqual([me.id, me.name, me.passkeys.length, me.syncUsername], [reader.id, "Anna", 1, null]);
-
-    const elsewhere = browser();
-    const response = await elsewhere.signIn(device);
-    assert.equal(response.status, 204);
-    const cookie = response.headers.get("set-cookie")!;
-    for (const part of [/^__Host-session=/, /HttpOnly/i, /Secure/i, /SameSite=Strict/i, /Path=\//i]) assert.match(cookie, part);
-    assert.equal((await json<Me>(await elsewhere.fetch("/api/me"))).name, "Anna");
+    assert.deepEqual([me.id, me.name, me.account, me.syncUsername], [reader.id, "Anna", readers.get(reader.id)!.account, null]);
   });
 
-  test("an invite works once, and not after it ran out", async (t) => {
-    const reader = readers.create("Anna");
-    const invite = readers.invite(reader.id);
-    assert.equal((await browser().acceptInvite(invite, new PasskeyDevice(ORIGIN))).status, 204);
-    assert.equal((await browser().acceptInvite(invite, new PasskeyDevice(ORIGIN))).status, 401);
-    assert.equal((await browser().acceptInvite("made-up", new PasskeyDevice(ORIGIN))).status, 401);
-
-    const late = readers.invite(reader.id);
-    t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 8 * 86_400_000 });
-    assert.equal(readers.invited(late), undefined);
-    assert.equal(readers.redeem(late), false);
+  test("an account that wasn't added is refused, before its server is asked anything", async () => {
+    atproto.account("eve.test");
+    const at = browser();
+    const response = await atproto.signIn(at, "eve.test");
+    assert.equal(response.status, 403);
+    assert.match(((await response.json()) as { error: string }).error, /eve\.test can't use this library/);
+    assert.ok(!atproto.asked.some((path) => path.startsWith("/.well-known/oauth")));
+    assert.equal((await at.fetch("/api/me")).status, 401);
   });
 
-  test("two devices racing for one invite: only one gets in", async () => {
-    const invite = readers.invite(readers.create("Anna").id);
-    const race = await Promise.all([1, 2, 3].map(() => browser().acceptInvite(invite, new PasskeyDevice(ORIGIN))));
-    assert.deepEqual(race.map((response) => response.status).sort(), [204, 401, 401]);
-  });
-
-  test("refuses unknown passkeys, wrong keys, other sites and devices that didn't check who it is", async () => {
-    const { device } = await member("Anna");
-    assert.equal((await browser().signIn(new PasskeyDevice(ORIGIN))).status, 401, "unknown");
-
-    const forged = new PasskeyDevice(ORIGIN);
-    Object.assign(forged, { id: device.id });
-    assert.equal((await browser().signIn(forged)).status, 401, "another key under a known id");
-
-    device.verifies = false;
-    assert.equal((await browser().signIn(device)).status, 401, "not verified");
-    device.verifies = true;
-    Object.assign(device, { origin: "https://books.example.org" });
-    assert.equal((await browser().signIn(device)).status, 401, "phishing site");
-  });
-
-  test("an answer counts once, and only for what was asked", async () => {
-    const { device, at } = await member("Anna");
-    const options = await json<{ challenge: string; rpId: string }>(await browser().send("POST", "/api/auth/login/options"));
-    const response = device.get(options);
-    assert.equal((await browser().send("POST", "/api/auth/login", { response })).status, 204);
-    assert.equal((await browser().send("POST", "/api/auth/login", { response })).status, 401, "replayed");
-    assert.equal((await browser().send("POST", "/api/auth/login", { response: device.get({ ...options, challenge: "bWFkZS11cA" }) })).status, 401, "made-up challenge");
-
-    // A passkey asked for by one Reader can't be added by another.
+  test("the account that comes back counts, not the one that was named", async () => {
+    const { handle } = await member("Anna");
     const ben = await member("Ben");
-    const forAnna = await json<{ challenge: string; rp: { id: string } }>(await at.send("POST", "/api/me/passkeys/options"));
-    assert.equal((await ben.at.send("POST", "/api/me/passkeys", { response: new PasskeyDevice(ORIGIN).create(forAnna) })).status, 401);
-    for (const nonsense of [{}, { response: null }, { response: { id: 1 } }, null, []]) {
-      assert.equal((await browser().send("POST", "/api/auth/login", nonsense)).status, 400, JSON.stringify(nonsense));
+    atproto.account("eve.test");
+    const eve = browser();
+    assert.equal((await atproto.signIn(eve, handle, { as: "eve.test" })).headers.get("location"), "/#/sign-in/not-added");
+    assert.equal((await eve.fetch("/api/me")).status, 401);
+    const other = browser();
+    await atproto.signIn(other, handle, { as: ben.handle });
+    assert.equal((await json<Me>(await other.fetch("/api/me"))).name, "Ben");
+  });
+
+  test("a server can't speak for an account that lives elsewhere", async () => {
+    const { handle } = await member("Anna");
+    atproto.tokensFor = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa";
+    readers.link(readers.create("Cleo").id, { did: atproto.tokensFor, handle: null });
+    const at = browser();
+    assert.equal((await atproto.signIn(at, handle)).headers.get("location"), "/#/sign-in/failed");
+    assert.equal((await at.fetch("/api/me")).status, 401);
+  });
+
+  test("a sign-in ends in the browser it began in, and only once", async () => {
+    const { handle } = await member("Anna");
+    const [mine, theirs] = [browser(), browser()];
+    assert.equal((await atproto.signIn(mine, handle, { returnIn: theirs })).headers.get("location"), "/#/sign-in/failed");
+    for (const at of [mine, theirs]) assert.equal((await at.fetch("/api/me")).status, 401);
+    for (const query of ["", "?code=x", "?state=x&code=x", "?error=access_denied"]) {
+      assert.match((await browser().fetch(`/oauth/callback${query}`)).headers.get("location")!, /^\/#\/sign-in\/(failed|cancelled)$/, query);
     }
   });
 
-  test("a Reader adds and removes their own passkeys, but keeps at least one", async () => {
-    const { device, at } = await member("Anna");
-    const { at: ben } = await member("Ben");
-    const [first] = (await json<Me>(await at.fetch("/api/me"))).passkeys;
-    assert.equal((await at.send("DELETE", `/api/me/passkeys/${first!.id}`)).status, 409, "the only one");
+  test("changing one's mind is said as such", async () => {
+    const { handle } = await member("Anna");
+    assert.equal((await atproto.signIn(browser(), handle, { deny: true })).headers.get("location"), "/#/sign-in/cancelled");
+  });
 
-    const second = new PasskeyDevice(ORIGIN);
-    const options = await json<Parameters<PasskeyDevice["create"]>[0]>(await at.send("POST", "/api/me/passkeys/options"));
-    assert.equal((await json<Me>(await at.send("POST", "/api/me/passkeys", { response: second.create(options) }))).passkeys.length, 2);
+  test("what isn't a handle, or can't be found, is explained", async () => {
+    for (const handle of ["", "anna", "https://localhost/", "a@b.example", "did:key:abc", "nobody.test", undefined]) {
+      const response = await browser().send("POST", "/api/auth/login", { handle });
+      assert.equal(response.status, 400, String(handle));
+    }
+    assert.equal((await browser().send("POST", "/api/auth/login", [])).status, 400);
+  });
 
-    const spare = await json<Parameters<PasskeyDevice["create"]>[0]>(await ben.send("POST", "/api/me/passkeys/options"));
-    await json(await ben.send("POST", "/api/me/passkeys", { response: new PasskeyDevice(ORIGIN).create(spare) }));
-    await json(await ben.send("DELETE", `/api/me/passkeys/${first!.id}`));
-    assert.equal(readers.passkeys(readers.named("anna")!.id).length, 2, "not someone else's to remove");
+  test("a new handle changes nothing but what is shown", async () => {
+    const { reader, at } = await member("Anna");
+    readers.link(reader.id, { ...readers.get(reader.id)!.account!, handle: "anna.example" });
+    assert.equal((await json<Me>(await at.fetch("/api/me"))).account.handle, "anna.example");
+  });
 
-    const onSecond = browser();
-    assert.equal((await onSecond.signIn(second)).status, 204);
-    await json(await onSecond.send("DELETE", `/api/me/passkeys/${first!.id}`));
-    assert.equal((await at.fetch("/api/me")).status, 401, "the removed passkey's session is over");
-    assert.equal((await browser().signIn(device)).status, 401);
-    assert.equal((await onSecond.fetch("/api/me")).status, 200);
+  test("linking another account ends the sessions of the one before", async () => {
+    const { reader, handle, at } = await member("Anna");
+    const did = atproto.account("new.test");
+    readers.link(reader.id, { did, handle: "new.test" });
+    assert.equal((await at.fetch("/api/me")).status, 401);
+    assert.equal((await atproto.signIn(browser(), handle)).status, 403);
+    assert.equal((await atproto.signIn(at, "new.test")).headers.get("location"), "/");
+  });
+
+  test("asks for nothing but who it is", async () => {
+    const metadata = await json<Record<string, unknown>>(await fetch(`${base}/oauth/client-metadata.json`));
+    assert.deepEqual([metadata.client_id, metadata.redirect_uris, metadata.scope], [`${ORIGIN}/oauth/client-metadata.json`, [`${ORIGIN}/oauth/callback`], "atproto"]);
   });
 
   test("signing out ends the session, not just the cookie", async () => {
     const { at } = await member("Anna");
-    const { cookie } = at;
+    const cookies = [...at.cookies];
     assert.equal((await at.send("POST", "/api/auth/logout")).status, 204);
-    at.cookie = cookie;
+    assert.equal(at.cookies.size, 0);
+    for (const [name, value] of cookies) at.cookies.set(name, value);
     assert.equal((await at.fetch("/api/me")).status, 401);
   });
 
@@ -206,10 +211,10 @@ describe("invites and passkeys", () => {
   });
 
   test("a removed Reader is out at once", async () => {
-    const { reader, device, at } = await member("Anna");
+    const { reader, handle, at } = await member("Anna");
     readers.remove(reader.id);
     assert.equal((await at.fetch("/api/books")).status, 401);
-    assert.equal((await browser().signIn(device)).status, 401);
+    assert.equal((await atproto.signIn(browser(), handle)).status, 403);
   });
 });
 
@@ -265,9 +270,9 @@ describe("sharing from an iPhone", () => {
     const asDrop = await fetch(`${base}/api/drops`, { method: "POST", headers: { authorization: `Bearer ${key}`, origin: ORIGIN }, body: new FormData() });
     assert.equal(asDrop.status, 401);
 
-    const session = at.cookie.split("=")[1]!;
+    const session = at.cookies.get("__Host-session")!;
     for (const wrong of [null, "", "made-up", session]) assert.equal((await share(wrong, { file: epub() })).status, 401, String(wrong));
-    assert.equal((await share(null, { file: epub() }, { headers: { cookie: at.cookie, origin: ORIGIN } })).status, 401, "a session");
+    assert.equal((await share(null, { file: epub() }, { headers: { cookie: `__Host-session=${session}`, origin: ORIGIN } })).status, 401, "a session");
     assert.equal(dropped.length, 0);
   });
 
@@ -349,24 +354,36 @@ describe("the command line tool", () => {
       env: { PATH: process.env.PATH, DATA_DIR: dataDir, PUBLIC_URL: ORIGIN, CALIBRE_URL: "http://localhost:1/#x", CROSSPOINT_URL: sync.url, ...env },
     });
 
-  test("invites, lists and removes Readers while the app runs", async () => {
-    const { stdout } = await cli(["invite", "Anna", "Lena"], { SYNC_USERNAME: "anna", SYNC_PASSWORD: "anna-sync" });
-    const invite = /^https:\/\/books\.example\.com\/#\/invite\/([\w-]{43})\n$/.exec(stdout)![1]!;
-    const at = browser();
-    assert.equal((await at.acceptInvite(invite, new PasskeyDevice(ORIGIN))).status, 204);
-    assert.equal((await json<Reading>(await at.fetch("/api/reading"))).books.length, 1);
-
-    // For a Reader there is, it is a way to another passkey.
-    const again = /invite\/([\w-]+)/.exec((await cli(["invite", "anna lena"])).stdout)![1]!;
-    assert.equal((await browser().acceptInvite(again, new PasskeyDevice(ORIGIN))).status, 204);
-    assert.equal((await cli(["list"])).stdout, "Anna Lena: passkeys 2, CrossPoint Sync anna\n");
-
+  // It looks accounts up on the public network, so adding one isn't tried here.
+  test("lists and removes Readers while the app runs", async () => {
+    const { reader, at } = await member("Anna Lena");
+    readers.create("Ben");
+    assert.equal((await cli(["list"])).stdout, `Anna Lena: anna-lena.test (${readers.get(reader.id)!.account!.did}), CrossPoint Sync not connected\nBen: no account, can't sign in, CrossPoint Sync not connected\n`);
     await cli(["remove", "Anna Lena"]);
     assert.equal((await at.fetch("/api/me")).status, 401);
-    await assert.rejects(cli(["invite", "Ben"], { SYNC_USERNAME: "ben", SYNC_PASSWORD: "wrong" }), /refused the login/);
-    assert.equal((await cli(["list"])).stdout, "", "a refused login leaves no Reader behind");
     await assert.rejects(cli(["remove", "Nobody"]));
+    await assert.rejects(cli(["add", "Cleo"]), /Usage/);
+    await assert.rejects(cli(["add", "Cleo", "cleo"]), /Enter your full handle/);
+    assert.equal(readers.named("Cleo"), undefined);
     await assert.rejects(cli([]), /Usage/);
+  });
+
+  test("opens a database from the time of passkeys, and leaves that version a way back", async () => {
+    const path = join(dataDir, "old.db");
+    const old = new DatabaseSync(path);
+    old.exec(`CREATE TABLE readers (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, syncUsername TEXT, syncPassword TEXT, createdAt TEXT NOT NULL);
+      CREATE TABLE passkeys (id TEXT PRIMARY KEY, readerId TEXT NOT NULL REFERENCES readers ON DELETE CASCADE);
+      INSERT INTO readers VALUES ('1', 'Anna', 'anna', 'anna-sync', '2026-01-01');
+      INSERT INTO passkeys VALUES ('p', '1');`);
+    for (const _ of [1, 2]) {
+      const store = sqliteReaderStore(path);
+      assert.deepEqual(store.list().map(({ name, crosspoint }) => [name, crosspoint?.username]), [["Anna", "anna"]]);
+    }
+    const store = sqliteReaderStore(path);
+    assert.equal(store.get("1")!.account, null);
+    store.link("1", { did: "did:plc:x", handle: null });
+    assert.equal(store.session(store.startSession("1"))!.name, "Anna");
+    assert.equal(old.prepare("SELECT count(*) AS n FROM passkeys").get()!.n, 1);
   });
 
   test("keeps the logins readable for the app only", async () => {

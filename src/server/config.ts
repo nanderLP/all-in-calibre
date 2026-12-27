@@ -1,6 +1,6 @@
 export interface Config {
   port: number;
-  /** Where the browser finds the app. Passkeys only work at this address. */
+  /** Where the browser finds the app. Accounts only send people back to this address. */
   publicUrl: string;
   dataDir: string;
   webDir: string;
@@ -21,6 +21,8 @@ export function loadConfig(env = process.env): Config {
   if (!url) throw new Error("CALIBRE_URL is required, e.g. http://calibre:8080/#Calibre_Library");
   const publicUrl = env.PUBLIC_URL;
   if (!publicUrl) throw new Error("PUBLIC_URL is required, the address you open the app at, e.g. https://books.example.com");
+  // Accounts' servers accept a plain address only as an IP, not as `localhost`.
+  if (!/^(https:\/\/|http:\/\/(127\.0\.0\.1|\[::1\])[:/]?)/.test(publicUrl)) throw new Error("PUBLIC_URL has to start with https://, or with http://127.0.0.1 on your own machine");
   return {
     port: Number(env.PORT ?? 3000),
     publicUrl,

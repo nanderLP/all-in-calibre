@@ -21,17 +21,18 @@ import { createApp, type ShortcutSetup } from "../src/server/http.ts";
 import { createIntake } from "../src/server/intake.ts";
 import { sqliteJobStore, type Job } from "../src/server/jobs.ts";
 import { calibredbLibrary } from "../src/server/library.ts";
-import { passkeyAuth } from "../src/server/auth.ts";
+import { atprotoLogin } from "../src/server/atproto.ts";
+import { accountAuth } from "../src/server/auth.ts";
 import { sqliteReaderStore, type CrossPointAccount } from "../src/server/readers.ts";
 import type { Reading } from "../src/server/reading.ts";
-import { Browser, PasskeyDevice } from "./passkeyDevice.ts";
+import { Browser } from "./browser.ts";
 
 const config = loadConfig();
 const runId = Math.random().toString(36).slice(2, 8);
 let base: string;
 let fixtures: string;
 const closers: (() => void)[] = [];
-/** Passkeys belong to this address, whichever port a test's app gets. */
+/** The app's address, whichever port a test's app gets. */
 const publicUrl = "https://books.example.com";
 const browsers = new Map<string, Browser>();
 /** As the Reader who signed in to that app. */
@@ -61,14 +62,16 @@ async function startApp({ calibre = config.calibre, crosspoint = null, normalise
   const readers = sqliteReaderStore(join(dataDir, "readers.db"));
   const reader = readers.create("Reader");
   if (crosspoint) readers.connect(reader.id, crosspoint);
-  const auth = passkeyAuth(readers, publicUrl);
+  const auth = accountAuth(readers, atprotoLogin(publicUrl));
   const app = createApp({ intake, jobs, catalogue, readers, auth, publicUrl, crosspoint: crosspoint && { url: crosspoint.url, publicUrl: crosspoint.url }, webDir: "dist/web" });
   const server = serve({ fetch: app.fetch, port: 0 });
   await new Promise((resolve) => server.once("listening", resolve));
   closers.push(() => server.close());
   const url = `http://localhost:${(server.address() as { port: number }).port}`;
   const browser = new Browser(url, publicUrl);
-  assert.equal((await browser.acceptInvite(readers.invite(reader.id), new PasskeyDevice(publicUrl))).status, 204);
+
+  readers.link(reader.id, { did: "did:plc:reader", handle: "reader.test" });
+  browser.cookies.set("__Host-session", readers.startSession(reader.id));
   browsers.set(url, browser);
   return url;
 }

@@ -1,5 +1,7 @@
 # Readers sign in with passkeys, by invite only
 
+_Replaced by [0016](0016-sign-in-with-an-atproto-account.md), except for what it says about e-readers and the CrossPoint Sync password._
+
 The app is on the public internet and used by more than one person, so it needs to know who is there. Readers sign in with a passkey and nothing else: there is no password to guess, reuse or phish. There is no sign-up page either. Someone with access to the machine makes an Invite, a link that works once; the same command is the way back in after a lost passkey.
 
 The Invite's secret comes after the `#` of the link, so it never reaches a server log. The database keeps only hashes of Invites and sessions.

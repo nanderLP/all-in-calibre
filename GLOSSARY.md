@@ -6,11 +6,11 @@ The page for the books of people who share a library: what each of them reads, t
 
 **Reader**:
 Someone who can sign in. Readers share the Library and its Jobs; Reading Progress, Reading Days, Highlights and the place in the browser are each Reader's own.
-_Avoid_: user, member, account (that is a login on CrossPoint Sync)
+_Avoid_: user, member
 
-**Invite**:
-A link that works once and lets whoever opens it make a passkey for one Reader. Made on the machine that runs the app.
-_Avoid_: sign-up, registration
+**Account**:
+The atproto account a Reader signs in with, such as a Bluesky one. Added on the machine that runs the app; known by its DID, shown by its handle.
+_Avoid_: login (that is the one on CrossPoint Sync), profile
 
 **Drop Key**:
 A secret that lets a Reader's iPhone Shortcut make Drops, and do nothing else. A Reader has at most one. Shown to them as "upload key".

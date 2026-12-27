@@ -1,6 +1,6 @@
 # all-in-calibre
 
-One page for the books of a household: what each of you reads on your e-reader, everything in your shared Calibre library, and a place to drop new files. Everyone signs in with a passkey.
+One page for the books of a household: what each of you reads on your e-reader, everything in your shared Calibre library, and a place to drop new files. Everyone signs in with their atproto account, for example a Bluesky one.
 
 - **Reading** is the start page. It shows the book you're in and your streak, a calendar with a timeline of each day beside it, and all your reading on one long axis that scrolls back in time. The data comes from [CrossPoint Sync](https://github.com/crosspoint-reader/crosspoint-sync); without it the app starts on the library.
 - **Together** shows how far everyone is: what they are reading, their streak and pages, and the books you are in at the same time. Highlights and notes stay private.
@@ -37,25 +37,25 @@ docker compose up -d --build
 
 The image gets the latest Calibre when it is built. Docker caches that, so to update Calibre rebuild with `docker compose build --pull --no-cache`.
 
-The app listens on port 3000. Put a reverse proxy with HTTPS in front of it: passkeys only work over HTTPS (or on `http://localhost:3000`), and only at `PUBLIC_URL`. Changing that address later makes every passkey useless.
+The app listens on port 3000. Put a reverse proxy with HTTPS in front of it: signing in needs `PUBLIC_URL` to be that HTTPS address, reachable from the internet, because the servers of people's accounts read `/oauth/client-metadata.json` from it. On your own machine, `http://127.0.0.1:3000` works too (not `localhost`).
 
 ### Let people in
 
-There is no sign-up. Make a link for each person, yourself first; it works once, within seven days, and lets them create a passkey:
+There is no sign-up. Add each person, yourself first, with the handle of their atproto account:
 
 ```sh
-docker compose exec app node src/server/cli.ts invite Anna
+docker compose exec app node src/server/cli.ts add Anna anna.bsky.social
 docker compose exec app node src/server/cli.ts list
 docker compose exec app node src/server/cli.ts remove Anna
 ```
 
-`invite` for someone who is already there gives them a new link, for when they lost their passkey. With `SYNC_USERNAME` and `SYNC_PASSWORD` set (`exec -e ...`) it also connects their CrossPoint Sync login; otherwise they enter it under Account.
+The app keeps the account's permanent id, so a new handle changes nothing. `add` for someone who is already there gives them another account and ends their sessions. People from the time of passkeys need this once (`docs/adr/0016`). With `SYNC_USERNAME` and `SYNC_PASSWORD` set (`exec -e ...`) it also connects their CrossPoint Sync login; otherwise they enter it under Account.
 
-E-readers can't use passkeys. They sync and download books (OPDS) through CrossPoint Sync, with each person's own login there.
+E-readers don't sign in here. They sync and download books (OPDS) through CrossPoint Sync, with each person's own login there.
 
 | Variable | Default | |
 |---|---|---|
-| `PUBLIC_URL` | (required) | The address you open the app at. `compose.yaml` sets `http://localhost:3000`. |
+| `PUBLIC_URL` | (required) | The address you open the app at. `compose.yaml` sets `http://127.0.0.1:3000`. |
 | `CALIBRE_URL` | (required) | Content server URL; after `#` comes the library id (its folder name, spaces as `_`). |
 | `CALIBRE_USERNAME`, `CALIBRE_PASSWORD` | | The write user. |
 | `FETCH_METADATA` | `true` | Look up missing metadata and covers online. |
@@ -79,9 +79,9 @@ iPhones don't let web apps into the share sheet, but a Shortcut can hand files t
 
 ## API
 
-`POST /api/share` takes files from anything that can't use a passkey, such as an iPhone Shortcut: multipart, with the header `Authorization: Bearer <upload key>`. It answers in plain text. Each person makes their own key under Account; it opens nothing else.
+`POST /api/share` takes files from anything that can't sign in, such as an iPhone Shortcut: multipart, with the header `Authorization: Bearer <upload key>`. It answers in plain text. Each person makes their own key under Account; it opens nothing else.
 
-The web UI uses the rest of this API. Every other request needs the session cookie of a Reader who signed in with a passkey, and changes must come from `PUBLIC_URL` (the `Origin` header).
+The web UI uses the rest of this API. Every other request needs the session cookie of a Reader who signed in, and changes must come from `PUBLIC_URL` (the `Origin` header).
 
 | | |
 |---|---|
@@ -100,7 +100,7 @@ The web UI uses the rest of this API. Every other request needs the session cook
 | `GET /api/books/:id/files/:format` | Download a format, e.g. `EPUB`. |
 | `GET /api/reading?tz=` | Progress, reading days and highlights per book. `tz` is `Date#getTimezoneOffset()`. `null` without an e-reader. |
 | `GET /api/readers?tz=` | Everyone's progress, without highlights. |
-| `GET /api/me` | Who is signed in, with their passkeys. |
+| `GET /api/me` | Who is signed in, and with which account. |
 
 When Calibre or CrossPoint Sync can't be reached or refuses the login, their endpoints answer `502 {error}`.
 
@@ -114,4 +114,4 @@ pnpm test       # end to end against the throwaway servers
 pnpm typecheck
 ```
 
-To get into `pnpm dev`: `docker compose -f compose.yaml -f compose.dev.yaml exec app node src/server/cli.ts invite me`.
+To get into `pnpm dev`: `docker compose -f compose.yaml -f compose.dev.yaml exec app node src/server/cli.ts add me <your handle>`, then open http://127.0.0.1:3000.

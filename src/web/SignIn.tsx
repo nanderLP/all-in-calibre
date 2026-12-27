@@ -1,52 +1,56 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState } from "react";
+import type { Refusal } from "../server/auth.ts";
 import { api } from "./api.ts";
 import { useAction } from "./parts.tsx";
 
-export function SignIn({ onEntered }: { onEntered: () => Promise<void> }) {
-  const [enter, busy, error] = useAction(() => api.signIn().then(onEntered));
-  return (
-    <Door title="Books" error={error}>
-      <button className="btn btn--primary" disabled={busy} onClick={enter}>
-        Sign in with a passkey
-      </button>
-    </Door>
-  );
-}
+const REFUSALS: Record<Refusal, string> = {
+  cancelled: "You didn't sign in. Try again when you're ready.",
+  "not-added": "This account can't use this library. Ask the person who runs it to add you.",
+  failed: "Signing in didn't work, or took too long. Try again.",
+};
 
-/** Opened from an invite link: makes the first passkey, or another one on a new device. */
-export function AcceptInvite({ invite, onEntered }: { invite: string; onEntered: () => Promise<void> }) {
-  const [name, setName] = useState<string>();
-  const [refused, setRefused] = useState<string>();
-  const [enter, busy, error] = useAction(() => api.acceptInvite(invite).then(onEntered));
-  useEffect(() => void api.invite(invite).then(({ name }) => setName(name), (error: Error) => setRefused(error.message)), [invite]);
+/** The account's server sends people back to `#/sign-in/<why>` when they aren't signed in. */
+const refusal = () => REFUSALS[/^#\/sign-in\/([\w-]+)$/.exec(location.hash)?.[1] as Refusal];
 
-  if (refused) {
-    return (
-      <Door title="This link doesn't work" error={refused}>
-        <a className="btn btn--secondary" href="#/">
-          Go to sign in
-        </a>
-      </Door>
-    );
-  }
-  if (!name) return null;
-  return (
-    <Door title={`Hello ${name}`} error={error}>
-      <p>Your device makes a passkey for this page. From then on you sign in with your face, your fingerprint or your device's PIN. There is no password.</p>
-      <button className="btn btn--primary" disabled={busy} onClick={enter}>
-        Create a passkey
-      </button>
-    </Door>
-  );
-}
-
-function Door({ title, error, children }: { title: string; error: string | undefined; children: ReactNode }) {
+export function SignIn() {
+  const [handle, setHandle] = useState("");
+  const [refused, setRefused] = useState(refusal);
+  const [enter, busy, error] = useAction(() => {
+    setRefused(undefined!);
+    history.replaceState(null, "", "#/");
+    return api.signIn(handle);
+  });
   return (
     <main className="door">
       <span className="mark" aria-hidden="true" />
-      <h1>{title}</h1>
-      {children}
-      <p className="bad" role="alert">{error}</p>
+      <h1>Books</h1>
+      <p>Sign in with your Bluesky or other atproto account. This page only learns who you are and can't read or change anything in your account.</p>
+      <form
+        className="fields"
+        onSubmit={(event) => {
+          event.preventDefault();
+          enter();
+        }}
+      >
+        <label>
+          Your handle
+          <input
+            name="username"
+            value={handle}
+            required
+            placeholder="anna.bsky.social"
+            autoCapitalize="none"
+            autoComplete="username"
+            autoCorrect="off"
+            spellCheck={false}
+            onChange={(event) => setHandle(event.target.value)}
+          />
+        </label>
+        <button className="btn btn--primary" disabled={busy}>
+          Sign in
+        </button>
+      </form>
+      <p className="bad" role="alert">{error ?? refused}</p>
     </main>
   );
 }

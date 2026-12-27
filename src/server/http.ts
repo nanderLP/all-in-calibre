@@ -2,12 +2,12 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { Readable } from "node:stream";
-import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { streamSSE } from "hono/streaming";
 import { serveStatic } from "@hono/node-server/serve-static";
+import { CALLBACK_PATH, CLIENT_METADATA_PATH, type Account } from "./atproto.ts";
 import { AuthError, type Auth } from "./auth.ts";
 import type { Catalogue } from "./catalogue.ts";
 import type { Config } from "./config.ts";
@@ -65,7 +65,8 @@ interface Parts {
 export interface Me {
   id: string;
   name: string;
-  passkeys: { id: string; label: string; createdAt: string; lastUsedAt: string | null }[];
+  /** What they signed in with. */
+  account: Account;
   /** The sync login's name, null when no e-reader is connected. */
   syncUsername: string | null;
   /** Whether there is a CrossPoint Sync server to connect to. */
@@ -103,6 +104,8 @@ export function createApp({ intake, jobs, catalogue, readers, auth, crosspoint, 
 
   const startSession = (c: Context, token: string) =>
     setCookie(c, SESSION, token, { path: "/", httpOnly: true, secure, sameSite: "Strict", maxAge: SESSION_DAYS * 86_400 });
+  /** Kept from starting a sign-in until coming back from the account's server, which is another site: so not `Strict`. */
+  const SIGNING_IN = secure ? "__Host-signing-in" : "signing-in";
   const signedIn = (c: Context) => {
     const token = getCookie(c, SESSION);
     return token ? readers.session(token) : undefined;
@@ -141,7 +144,7 @@ export function createApp({ intake, jobs, catalogue, readers, auth, crosspoint, 
   }
 
   /*
-   * For the iPhone Shortcut, which can't use a passkey (docs/adr/0014). The Drop Key only counts here, and here nothing else does.
+   * For the iPhone Shortcut, which can't sign in (docs/adr/0014). The Drop Key only counts here, and here nothing else does.
    * It isn't sent by a browser on its own like a cookie, so any origin will do. The Shortcut shows the answer as it is: plain text.
    */
   app.post(
@@ -173,16 +176,10 @@ export function createApp({ intake, jobs, catalogue, readers, auth, crosspoint, 
 
   const small = bodyLimit({ maxSize: 64 * 1024 });
   app.use("/api/auth/*", small);
-  app.post("/api/auth/login/options", async (c) => c.json(await auth.loginOptions()));
   app.post("/api/auth/login", async (c) => {
-    startSession(c, await auth.login((await body<{ response: AuthenticationResponseJSON }>(c)).response));
-    return c.body(null, 204);
-  });
-  app.post("/api/auth/invite/options", async (c) => c.json(await auth.inviteOptions(String((await body<{ invite: string }>(c)).invite))));
-  app.post("/api/auth/invite", async (c) => {
-    const { invite, response } = await body<{ invite: string; response: RegistrationResponseJSON }>(c);
-    startSession(c, await auth.acceptInvite(String(invite), response, deviceLabel(c)));
-    return c.body(null, 204);
+    const { url, browser } = await auth.begin(String((await body<{ handle: string }>(c)).handle ?? ""));
+    setCookie(c, SIGNING_IN, browser, { path: "/", httpOnly: true, secure, sameSite: "Lax", maxAge: 600 });
+    return c.json({ url });
   });
   app.post("/api/auth/logout", (c) => {
     const token = getCookie(c, SESSION);
@@ -202,9 +199,8 @@ export function createApp({ intake, jobs, catalogue, readers, auth, crosspoint, 
 
   app.use("/api/me/*", small);
   const me = (id: string): Me => {
-    const { name, crosspoint: account } = readers.get(id)!;
-    const passkeys = readers.passkeys(id).map(({ id, label, createdAt, lastUsedAt }) => ({ id, label, createdAt, lastUsedAt }));
-    return { id, name, passkeys, syncUsername: account?.username ?? null, canSync: crosspoint !== null, dropKey: readers.dropKey(id) ?? null };
+    const { name, account, crosspoint: sync } = readers.get(id)!;
+    return { id, name, account: account!, syncUsername: sync?.username ?? null, canSync: crosspoint !== null, dropKey: readers.dropKey(id) ?? null };
   };
   app.get("/api/me", (c) => {
     const token = getCookie(c, SESSION)!;
@@ -219,17 +215,6 @@ export function createApp({ intake, jobs, catalogue, readers, auth, crosspoint, 
     if (taken && taken.id !== c.var.reader.id) return c.json({ error: "Someone else here has this name." }, 409);
     readers.rename(c.var.reader.id, name);
     return c.json(me(c.var.reader.id));
-  });
-  app.post("/api/me/passkeys/options", async (c) => c.json(await auth.passkeyOptions(c.var.reader)));
-  app.post("/api/me/passkeys", async (c) => {
-    await auth.addPasskey(c.var.reader, (await body<{ response: RegistrationResponseJSON }>(c)).response, deviceLabel(c));
-    return c.json(me(c.var.reader.id));
-  });
-  app.delete("/api/me/passkeys/:id", (c) => {
-    const { id } = c.var.reader;
-    if (readers.passkeys(id).length < 2) return c.json({ error: "This is your only passkey. Add another one before you remove it." }, 409);
-    readers.removePasskey(id, c.req.param("id"));
-    return c.json(me(id));
   });
   app.put("/api/me/sync", async (c) => {
     if (!crosspoint) return c.json({ error: "This app has no CrossPoint Sync server." }, 409);
@@ -342,6 +327,16 @@ export function createApp({ intake, jobs, catalogue, readers, auth, crosspoint, 
   // The service worker takes what is shared to the installed app (docs/adr/0015). It only gets here when there is none.
   app.post("/share", (c) => c.redirect("/#/import/lost", 303));
 
+  app.get(CLIENT_METADATA_PATH, (c) => c.json(auth.clientMetadata));
+  app.get(CALLBACK_PATH, async (c) => {
+    c.header("cache-control", "no-store");
+    const result = await auth.finish(new URL(c.req.url).searchParams, getCookie(c, SIGNING_IN));
+    deleteCookie(c, SIGNING_IN, { path: "/", secure });
+    if ("refused" in result) return c.redirect(`/#/sign-in/${result.refused}`, 303);
+    startSession(c, result.session);
+    return c.redirect("/", 303);
+  });
+
   app.use("/*", async (c, next) => {
     await next();
     c.header("content-security-policy", CONTENT_SECURITY_POLICY);
@@ -369,11 +364,6 @@ function timezone(c: Context): number {
   const tz = Number(c.req.query("tz") ?? 0);
   if (!Number.isInteger(tz) || Math.abs(tz) > 14 * 60) throw new BadRequest("`tz` is an offset in minutes, as Date#getTimezoneOffset() gives it.");
   return tz;
-}
-
-function deviceLabel(c: Context): string {
-  const agent = c.req.header("user-agent") ?? "";
-  return /iPhone|iPad|Android|Windows|Macintosh|CrOS|Linux/.exec(agent)?.[0].replace("Macintosh", "Mac").replace("CrOS", "Chromebook") ?? "Passkey";
 }
 
 /** The Library Book id in the path, or null when it cannot be one. */

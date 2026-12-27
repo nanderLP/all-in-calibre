@@ -38,7 +38,8 @@ self.addEventListener("fetch", (event) => {
   if (/^\/api\/(me|readers|books|reading|books\/\d+|books\/\d+\/cover)$/.test(pathname)) event.respondWith(serverFirst(event, DATA));
   // Only what the reader opens: a download is a navigation, and may be of any size.
   else if (/^\/api\/books\/\d+\/files\/\w+$/.test(pathname) && request.mode !== "navigate") event.respondWith(serverFirst(event, BOOKS));
-  else if (pathname.startsWith("/api/")) return;
+  // Signing in takes the server a while, and only it can answer.
+  else if (pathname.startsWith("/api/") || pathname.startsWith("/oauth/")) return;
   else if (request.mode === "navigate") event.respondWith(serverFirst(event, APP, "/"));
   else if (pathname.startsWith("/assets/")) event.respondWith(caches.match(request, { cacheName: APP }).then((kept) => kept ?? fetch(request)));
   // Such as a picture missing from a book, which must not hold up the page it is on.

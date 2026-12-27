@@ -6,7 +6,7 @@ services:
       CALIBRE_USERNAME: writer
       CALIBRE_PASSWORD: writer
       CROSSPOINT_URL: http://crosspoint:8080
-      # Connected to every reader you invite.
+      # Connected to every Reader you add.
       SYNC_USERNAME: reader
       SYNC_PASSWORD: reader
     volumes:
