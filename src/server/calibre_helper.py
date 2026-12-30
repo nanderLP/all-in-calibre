@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shutil
 import sys
 import zipfile
 from xml.etree import ElementTree
@@ -15,9 +16,13 @@ from calibre.ebooks.metadata.opf2 import OPF, metadata_to_opf
 UNKNOWN = {"unknown", ""}
 
 
-def plugins(path):
+def plugins(path, out_dir):
     """Runs the reader's installed file type plugins (if any) on a file; prints the resulting path."""
-    print(json.dumps({"path": run_plugins_on_import(path) or path}))
+    result = run_plugins_on_import(path) or path
+    if result != path:
+        # Calibre deletes its temporary files when this process ends.
+        result = shutil.copy(result, os.path.join(out_dir, "plugins" + os.path.splitext(result)[1]))
+    print(json.dumps({"path": result}))
 
 
 def read(path, fmt, out_opf, out_cover, locked_tag=None):

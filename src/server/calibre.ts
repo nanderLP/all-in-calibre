@@ -30,9 +30,9 @@ async function python<T>(...args: string[]): Promise<T> {
   return JSON.parse(json) as T;
 }
 
-/** Runs the reader's installed Calibre file type plugins on a file; returns the (possibly new) file. */
-export async function applyImportPlugins(file: string): Promise<string> {
-  return (await python<{ path: string }>("plugins", file)).path;
+/** Runs the reader's installed Calibre file type plugins on a file; returns the file, or a new one in `workDir`. */
+export async function applyImportPlugins(file: string, workDir: string): Promise<string> {
+  return (await python<{ path: string }>("plugins", file, workDir)).path;
 }
 
 /**
