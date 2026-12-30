@@ -434,6 +434,18 @@ trailer\n<</Root 1 0 R/Encrypt 4 0 R/ID[<${hash}><${hash}>]/Size 5>>\n%%EOF\n`);
       assert.deepEqual([book.formats, book.locked], [[format], true], format);
     }
   });
+
+  test("a locked KFX is kept, alone or with its parts in a KFX-ZIP", async () => {
+    const drmion = Buffer.concat([Buffer.from("\xeaDRMION\xee", "latin1"), randomBytes(64)]);
+    for (const [ext, content] of [["kfx", drmion], ["kfx-zip", zipSync({ "book.azw": drmion, voucher: randomBytes(16) })]] as const) {
+      const file = join(fixtures, `Locked ${ext} ${runId}.${ext}`);
+      await writeFile(file, content);
+      const job = await waitFor(await drop(file), "done");
+      const book = (await library()).find((book) => book.id === job.bookId)!;
+      assert.equal(book.locked, true, ext);
+      assert.match(book.formats.join(), /^KFX(-ZIP)?$/, ext); // the KFX Input plugin, if installed, packs a KFX into a KFX-ZIP
+    }
+  });
 });
 
 describe("refusals", () => {

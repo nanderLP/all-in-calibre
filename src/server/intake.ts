@@ -81,7 +81,7 @@ export function createIntake({ jobs, library, dataDir, fetchMetadata, normaliseE
     let original = await findOriginal(id);
 
     step(id, "Running import plugins");
-    const unlocked = await applyImportPlugins(original);
+    const unlocked = await applyImportPlugins(original, work);
     if (unlocked !== original) {
       const replacement = join(paths(id).original, `${stem(original)}${extname(unlocked)}`);
       await rm(original);

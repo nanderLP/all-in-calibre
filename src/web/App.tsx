@@ -6,6 +6,7 @@ import { Library, NO_FILTERS, type Filters } from "./Library.tsx";
 import { readableIn } from "./formats.ts";
 import { ReadingPage } from "./Reading.tsx";
 import { Close, count, Tooltip } from "./parts.tsx";
+import { sharedFiles } from "./shared.ts";
 import { Together } from "./Together.tsx";
 
 const Review = lazy(() => import("./Review.tsx").then((module) => ({ default: module.Review })));
@@ -104,6 +105,25 @@ export function App({ me, onMe, onSignOut }: { me: Me; onMe: (me: Me) => void; o
     },
     [toast],
   );
+  // Sharing to the installed app loads the page anew. After signing in, this runs then.
+  useEffect(() => {
+    void (async () => {
+      if (location.hash === "#/import/lost") {
+        history.replaceState(null, "", "#/import");
+        toast({ text: "The shared file didn't get here. Choose it on this page instead.", bad: true });
+      }
+      for (const { file, forget } of await sharedFiles()) {
+        toast({ text: `Importing ${file.name}` });
+        try {
+          const { rejected } = await api.handIn([file]);
+          await forget();
+          for (const { fileName, error } of rejected) toast({ text: `${fileName}: ${error}`, bad: true });
+        } catch {
+          toast({ text: `${file.name} couldn't be sent. Open this page again to retry.`, bad: true });
+        }
+      }
+    })().catch(console.error);
+  }, [toast]);
   const choose = () => input.current?.click();
 
   const readings = useMemo(() => new Map(reading.data?.books.flatMap((book) => (book.bookId === null ? [] : [[book.bookId, book]])) ?? []) as Map<number, BookReading>, [reading.data]);

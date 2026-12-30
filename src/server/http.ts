@@ -131,7 +131,7 @@ export function createApp({ intake, jobs, catalogue, readers, auth, crosspoint, 
     const rejected = [];
     for (const file of files) {
       try {
-        accepted.push(await intake.drop(file));
+        accepted.push(await intake.drop(await withExtension(file)));
       } catch (error) {
         if (!(error instanceof IntakeError)) throw error;
         rejected.push({ fileName: file.name, error: error.message });
@@ -156,7 +156,7 @@ export function createApp({ intake, jobs, catalogue, readers, auth, crosspoint, 
       const form = await c.req.parseBody({ all: true });
       const files = Object.values(form).flat().filter((value): value is File => value instanceof File && value.size > 0);
       if (files.length === 0) return c.text("No file arrived. In the Shortcut, set Request Body to Form and add a File field that holds the Shortcut Input.", 400);
-      const { jobs, rejected } = await dropAll(await Promise.all(files.map(withExtension)));
+      const { jobs, rejected } = await dropAll(files);
       const lines = rejected.map(({ error }) => error);
       if (jobs.length > 0) lines.unshift(jobs.length === 1 ? `${jobs[0]!.fileName} is on its way to the library.` : `${jobs.length} books are on their way to the library.`);
       return c.text(lines.join("\n"), jobs.length ? 202 : 415);
@@ -338,6 +338,9 @@ export function createApp({ intake, jobs, catalogue, readers, auth, crosspoint, 
   });
 
   app.all("/api/*", (c) => c.json({ error: "No such endpoint." }, 404));
+
+  // The service worker takes what is shared to the installed app (docs/adr/0015). It only gets here when there is none.
+  app.post("/share", (c) => c.redirect("/#/import/lost", 303));
 
   app.use("/*", async (c, next) => {
     await next();

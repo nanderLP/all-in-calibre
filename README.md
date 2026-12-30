@@ -65,9 +65,15 @@ E-readers can't use passkeys. They sync and download books (OPDS) through CrossP
 
 Volumes: `/data` holds jobs, files waiting for review, and who can sign in along with their sync logins (`readers.db`), so keep backups of it private; `/config` is Calibre's config folder. Install Calibre plugins into it with `docker compose exec app calibre-customize -a <plugin.zip>`; file type plugins run on every drop.
 
+Calibre reads Kindle's KFX files only with jhowell's "KFX Input" plugin from its plugin index. Without it, a KFX file that isn't locked fails to import.
+
 ### Install it on a phone or computer
 
 Open the app over HTTPS, then choose "Install app", or on an iPhone Share and "Add to Home Screen". The installed app also opens when the server can't be reached, with the library as it was and the last ten books you opened in the reader (`docs/adr/0010`).
+
+### Share books from Android
+
+Install the app with Chrome, then share an ebook file from another app and pick "Books". If you aren't signed in, the file waits on the phone until you are (`docs/adr/0015`). An app installed before this existed gets it when Chrome updates it, or straight away when you install it again.
 
 ### Share books from an iPhone
 
