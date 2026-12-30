@@ -3,7 +3,7 @@ import { api, type Job } from "./api.ts";
 import { addDays, dayOf, formatDay, today } from "./dates.ts";
 import { Close, count } from "./parts.tsx";
 
-export const ACCEPT = ".epub,.kepub,.mobi,.azw,.azw3,.azw4,.prc,.pdb,.pdf,.docx,.odt,.rtf,.txt,.txtz,.fb2,.fbz,.htmlz,.html,.lit,.lrf,.djvu,.chm,.cbz,.cbr,.cb7,.cbc";
+export const ACCEPT = ".epub,.kepub,.mobi,.azw,.azw3,.azw4,.kfx,.kfx-zip,.prc,.pdb,.pdf,.docx,.odt,.rtf,.txt,.txtz,.fb2,.fbz,.htmlz,.html,.lit,.lrf,.djvu,.chm,.cbz,.cbr,.cb7,.cbc";
 const WORKING = new Set(["queued", "processing", "approving"]);
 export const isWorking = (job: Job) => WORKING.has(job.status);
 
@@ -128,7 +128,8 @@ const nameOf = (job: Job) => job.title ?? job.fileName;
 
 function outcome(job: Job): string {
   if (job.status === "skipped") return "Already in your library";
-  return `${job.status === "rejected" ? "EPUB rejected" : "Added"} ${when(job.updatedAt)}`;
+  const added = `${job.status === "rejected" ? "EPUB rejected" : "Added"} ${when(job.updatedAt)}`;
+  return job.status === "done" && job.error ? `${added}, locked by DRM` : added;
 }
 
 /** "at 14:05", "yesterday" or "on 9 Dec". */

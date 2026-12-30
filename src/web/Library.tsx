@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Loaded } from "./App.tsx";
-import { readableFormat } from "./formats.ts";
+import { readableIn } from "./formats.ts";
 import { api, type BookDetails, type BookReading, type CatalogueBook, type Job } from "./api.ts";
 import { dayOf, monthName, today } from "./dates.ts";
 import { ReadingSummary } from "./Reading.tsx";
@@ -197,7 +197,7 @@ export function Library({ books, readings, readingError, jobOf, arriving, openId
               {books.map((book) => (
                 <Fragment key={book.id}>
                   <a className={`book ${book.id === openId ? "book--open" : ""}`} href={book.id === openId ? "#/library" : `#/book/${book.id}`} aria-expanded={book.id === openId}>
-                    <Cover book={named(book)} flag={jobOf.get(book.id)?.status === "review" ? "Review" : undefined} />
+                    <Cover book={named(book)} flag={jobOf.get(book.id)?.status === "review" ? "Review" : book.locked ? "DRM" : undefined} />
                     {readings.has(book.id) && <Meter reading={readings.get(book.id)!} />}
                     <b>{book.title}</b>
                     <small>{book.authors.join(", ")}</small>
@@ -271,7 +271,8 @@ function Details({ book, reading, job, onShowAll }: { book: CatalogueBook; readi
           )}
           <ReviewNote job={job} />
         </div>
-        {readableFormat(book.formats) && (
+        {book.locked && <p className="hint hint--locked">Locked by DRM. Download it and open it with the shop's own app, or on an e-reader signed in to your account there.</p>}
+        {readableIn(book) && (
           <a className="btn btn--primary" href={`#/read/${book.id}`}>
             {reading && !reading.finished ? "Continue reading" : "Read"}
           </a>

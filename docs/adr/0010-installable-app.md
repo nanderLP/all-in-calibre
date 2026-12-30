@@ -10,6 +10,6 @@ Drops, Jobs and Reviews need the server and are never kept.
 
 Browsers only allow service workers over HTTPS and on localhost. Over plain HTTP the app works as before, without the copy.
 
-The app has no login (ADR 0005), so whoever can use the browser profile can open the kept books. Clearing the site's data removes them.
+Whoever can use the browser profile can open the kept books, as long as the Reader is signed in. Signing out removes the copy, and so does a session the server no longer accepts; without the server the app can't tell that a session is over.
 
 `pnpm dev:web` has no service worker.

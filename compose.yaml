@@ -6,16 +6,17 @@ services:
     ports:
       - "3000:3000"
     environment:
+      # The address you open the app at. Passkeys only work there, and only over HTTPS or on localhost.
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
       # The content server's URL; the part after # is the library id (its folder name, spaces as _).
       CALIBRE_URL: ${CALIBRE_URL:-}
       CALIBRE_USERNAME: ${CALIBRE_USERNAME:-}
       CALIBRE_PASSWORD: ${CALIBRE_PASSWORD:-}
       FETCH_METADATA: ${FETCH_METADATA:-true}
       NORMALISE_EPUBS: ${NORMALISE_EPUBS:-false}
-      # Optional: the CrossPoint Sync server your e-reader syncs to, for the Reading view.
+      # Optional: the CrossPoint Sync server your e-readers sync to, and its address for the e-readers.
       CROSSPOINT_URL: ${CROSSPOINT_URL:-}
-      CROSSPOINT_USERNAME: ${CROSSPOINT_USERNAME:-}
-      CROSSPOINT_PASSWORD: ${CROSSPOINT_PASSWORD:-}
+      CROSSPOINT_PUBLIC_URL: ${CROSSPOINT_PUBLIC_URL:-}
     volumes:
       - data:/data
       # Calibre config: put plugins you install with calibre-customize here.

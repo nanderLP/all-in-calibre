@@ -6,7 +6,12 @@ export interface LibraryBook {
   title: string;
   authors: string[];
   formats: string[];
+  /** A Locked Book: only the shop's own apps and devices can open its files. */
+  locked: boolean;
 }
+
+/** How the Library remembers a Locked Book. A tag, so Calibre and the OPDS catalogue show it too. */
+export const LOCKED_TAG = "DRM";
 
 export interface BookIdentity {
   title: string;
@@ -16,7 +21,10 @@ export interface BookIdentity {
 
 /** The reader's Calibre library. Formats are named by file extension (e.g. `.original_epub` → ORIGINAL_EPUB). */
 export interface Library {
-  /** The Library Book this identity refers to, judged by ISBN first, then title and authors. */
+  /**
+   * The Library Book this identity refers to, judged by ISBN first, then title and authors.
+   * One that can be read comes before a Locked Book of the same work.
+   */
   findMatch(identity: BookIdentity): Promise<LibraryBook | null>;
   /** Creates a Library Book from a file, then applies the metadata (OPF) and cover. Returns its id. */
   addBook(file: string, opf: string, cover?: string): Promise<number>;
@@ -30,24 +38,24 @@ export function calibredbLibrary(calibre: Config["calibre"]): Library {
   const calibredb = (...args: string[]) => run("calibredb", [...connection, ...args], 5 * 60_000);
 
   async function search(query: string): Promise<LibraryBook[]> {
-    const out = await calibredb("list", "--fields", "title,authors,formats", "--for-machine", "--search", query);
-    const rows = JSON.parse(out || "[]") as { id: number; title: string; authors: string; formats?: string[] }[];
+    const out = await calibredb("list", "--fields", "title,authors,formats,tags", "--for-machine", "--search", query);
+    const rows = JSON.parse(out || "[]") as { id: number; title: string; authors: string; formats?: string[]; tags?: string[] }[];
     return rows.map((row) => ({
       id: row.id,
       title: row.title,
       authors: row.authors.split(" & ").map((a) => a.trim()),
       formats: (row.formats ?? []).map((path) => path.split(".").pop()!.toUpperCase()),
+      locked: row.tags?.includes(LOCKED_TAG) ?? false,
     }));
   }
 
   return {
     async findMatch(identity) {
-      if (identity.isbn) {
-        const [byIsbn] = await search(`identifiers:"=isbn:${quote(identity.isbn)}"`);
-        if (byIsbn) return byIsbn;
-      }
-      const candidates = await search(`title:"=${quote(identity.title)}"`);
-      return candidates.find((book) => sameWork(book, identity)) ?? null;
+      const byIsbn = identity.isbn ? await search(`identifiers:"=isbn:${quote(identity.isbn)}"`) : [];
+      const open = byIsbn.find((book) => !book.locked);
+      if (open) return open;
+      const byTitle = (await search(`title:"=${quote(identity.title)}"`)).filter((book) => sameWork(book, identity));
+      return byTitle.find((book) => !book.locked) ?? byIsbn[0] ?? byTitle[0] ?? null;
     },
 
     async addBook(file, opf, cover) {

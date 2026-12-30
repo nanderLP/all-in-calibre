@@ -2,26 +2,36 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "reac
 import type { Loaded } from "./App.tsx";
 import type { BookReading, CatalogueBook, Job, Reading, ReadingDay } from "./api.ts";
 import { addDays, addMonths, dayName, dayOf, daysBetween, formatDay, monthName, today, weekday, type Day } from "./dates.ts";
-import { readableFormat } from "./formats.ts";
+import { readableIn } from "./formats.ts";
 import { Bars, BookTitle, count, Cover, Meter, named, percent, Quote, ReviewNote, sum, type Named } from "./parts.tsx";
 import { useTint } from "./tint.ts";
 
 interface Props {
+  /** Whether there is a CrossPoint Sync server to connect to. */
+  canSync: boolean;
   reading: Loaded<Reading | null>;
   books: CatalogueBook[];
   jobOf: Map<number, Job>;
   onRetry: () => void;
 }
 
-export function ReadingPage({ reading: { data: reading, error }, books, jobOf, onRetry }: Props) {
+export function ReadingPage({ canSync, reading: { data: reading, error }, books, jobOf, onRetry }: Props) {
   if (reading === null) {
     return (
       <div className="wrap state">
         <h2>Connect your e-reader</h2>
-        <p>
-          This page shows what you read, day by day, from CrossPoint Sync. Set <code>CROSSPOINT_URL</code>, <code>CROSSPOINT_USERNAME</code> and{" "}
-          <code>CROSSPOINT_PASSWORD</code> for this app and restart it.
-        </p>
+        {canSync ? (
+          <>
+            <p>This page shows what you read, day by day. It comes from your e-reader, through CrossPoint Sync.</p>
+            <a className="btn btn--primary" href="#/account">
+              Connect
+            </a>
+          </>
+        ) : (
+          <p>
+            This page shows what you read, day by day, from CrossPoint Sync. Set <code>CROSSPOINT_URL</code> for this app and restart it.
+          </p>
+        )}
       </div>
     );
   }
@@ -50,7 +60,7 @@ export function ReadingPage({ reading: { data: reading, error }, books, jobOf, o
   return (
     <div className="wrap reading">
       {error && <p className="hint">{error} This is what was here before.</p>}
-      {current && <NowReading book={current} reading={reading} canRead={books.some((book) => book.id === current.bookId && readableFormat(book.formats))} />}
+      {current && <NowReading book={current} reading={reading} canRead={books.some((book) => book.id === current.bookId && readableIn(book))} />}
       <Days reading={reading.books} books={books} jobOf={jobOf} />
     </div>
   );

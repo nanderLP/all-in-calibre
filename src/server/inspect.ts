@@ -15,7 +15,7 @@ export interface Inspection {
 }
 
 const TEXT_FORMATS = new Set([
-  "AZW", "AZW3", "AZW4", "CHM", "DJVU", "DOCX", "EPUB", "FB2", "FBZ", "HTML", "HTMLZ", "KEPUB", "LIT", "LRF",
+  "AZW", "AZW3", "AZW4", "CHM", "DJVU", "DOCX", "EPUB", "FB2", "FBZ", "HTML", "HTMLZ", "KEPUB", "KFX", "KFX-ZIP", "LIT", "LRF",
   "MOBI", "ODT", "PDB", "PDF", "PML", "PRC", "RB", "RTF", "SNB", "TCR", "TXT", "TXTZ",
 ]);
 const COMIC_FORMATS = new Set(["CBZ", "CBR", "CB7", "CBC"]);
@@ -26,6 +26,16 @@ export function formatOf(fileName: string): string | null {
   if (lower.endsWith(".kepub.epub")) return "EPUB";
   const format = extname(lower).slice(1).toUpperCase();
   if (TEXT_FORMATS.has(format) || COMIC_FORMATS.has(format)) return format === "KEPUB" ? "EPUB" : format;
+  return null;
+}
+
+/** The extension of the common formats, judged by a file's first 128 bytes. */
+export function sniffExtension(start: Buffer): string | null {
+  const text = start.toString("latin1");
+  if (text.startsWith("%PDF-")) return ".pdf";
+  if (text.startsWith("PK") && text.includes("application/epub+zip")) return ".epub";
+  // Calibre reads AZW3 under this name too.
+  if (text.slice(60, 68) === "BOOKMOBI") return ".mobi";
   return null;
 }
 
@@ -42,6 +52,8 @@ export async function inspect(file: string, format: string): Promise<Inspection>
     );
   } else if (["MOBI", "AZW", "AZW3", "PRC", "PDB"].includes(format)) {
     result.locked = await mobiIsEncrypted(file);
+  } else if (format === "KFX" || format === "KFX-ZIP") {
+    result.locked = await kfxIsEncrypted(file);
   } else if (format === "PDF") {
     const pdf = await inspectPdf(file);
     result.locked = pdf.locked;
@@ -70,6 +82,16 @@ async function mobiIsEncrypted(file: string): Promise<boolean> {
     await handle.close();
   }
 }
+
+/** A locked KFX file, or one inside a KFX-ZIP, starts with its own signature. */
+async function kfxIsEncrypted(file: string): Promise<boolean> {
+  const data = await readFile(file);
+  if (data.toString("latin1", 0, 2) !== "PK") return isDrmIon(data);
+  return Object.values(unzipSync(data)).some(isDrmIon);
+}
+
+const DRMION = Buffer.from("\xeaDRMION\xee", "latin1");
+const isDrmIon = (data: Uint8Array): boolean => DRMION.equals(data.subarray(0, DRMION.length));
 
 async function inspectPdf(file: string): Promise<{ locked: boolean; imageOnly: boolean }> {
   try {

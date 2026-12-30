@@ -1,5 +1,5 @@
 import { ContentServerError, type ContentServer } from "./contentServer.ts";
-import type { LibraryBook } from "./library.ts";
+import { LOCKED_TAG, type LibraryBook } from "./library.ts";
 
 /** A Library Book as the Library view shows it. */
 export interface CatalogueBook extends LibraryBook {
@@ -103,6 +103,7 @@ function summary(id: number, book: CalibreBook): CatalogueBook {
     title: book.title,
     authors: book.authors,
     formats: book.formats.map((format) => format.toUpperCase()).sort(),
+    locked: book.tags.includes(LOCKED_TAG),
     series: book.series ? { name: book.series, index: book.series_index ?? 1 } : null,
     tags: [...book.tags].sort((a, b) => a.localeCompare(b)),
     added: book.timestamp,
